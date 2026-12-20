@@ -53,12 +53,15 @@ def orquestrar_sistema(
     db = JobDatabase(db_path=db_path)
     db.inicializar_banco()
 
+    # Limita janela máxima a 45 dias (conforme regra rígida)
+    janela_dias = min(janela_dias, 45)
+
     # 1. Auditoria segura de vagas encerradas (somente fila ativa; nunca altera histórico)
     stats_enc = {"encerradas": 0, "ativas": 0, "nao_verificadas": 0}
     if auditar_encerradas:
-        reportar("🔎 Verificando vagas ativas na fila para detectar encerramentos...")
-        stats_enc = db.auditar_vagas_encerradas()
-        if stats_enc["encerradas"] > 0:
+        reportar("🔎 Auditando vagas ativas (links, CLT/Efetivo, Híbrido/Presencial e limite de 45 dias)...")
+        stats_enc = db.auditar_vagas_encerradas(max_dias=45, remover_invalidas=True)
+        if stats_enc.get("encerradas", 0) > 0:
             reportar(f"🚫 {stats_enc['encerradas']} vaga(s) marcada(s) como Encerrada.")
 
     # 2. Seleção dos scrapers

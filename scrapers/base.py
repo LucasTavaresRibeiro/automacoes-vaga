@@ -84,35 +84,9 @@ class BaseScraper(ABC):
 
     @staticmethod
     def dentro_da_janela(data_str: Optional[str], janela_dias: int = JANELA_DIAS_PADRAO) -> bool:
-        """Verifica se uma data ISO/BR está dentro da janela configurada (se inválida/ausente, retorna True)."""
-        if not data_str:
-            return True
-        raw = str(data_str).strip()
-        agora = datetime.now(timezone.utc)
-        limite = agora - timedelta(days=janela_dias)
-        formatos = [
-            "%Y-%m-%dT%H:%M:%S.%fZ",
-            "%Y-%m-%dT%H:%M:%SZ",
-            "%Y-%m-%dT%H:%M:%S",
-            "%Y-%m-%d",
-            "%d/%m/%Y",
-            "%d/%m/%y",
-        ]
-        # Remove offset timezone simples para parse uniforme
-        limpo = raw.split("+")[0]
-        if limpo.count("-") >= 3 and "T" in limpo:
-            # Ex: 2026-12-08T15:53:03.265-03:00
-            partes = limpo.split("T")
-            hora = partes[1].split("-")[0]
-            limpo = f"{partes[0]}T{hora}"
-
-        for fmt in formatos:
-            try:
-                dt = datetime.strptime(limpo[:26], fmt).replace(tzinfo=timezone.utc)
-                return dt >= limite
-            except ValueError:
-                continue
-        return True
+        """Verifica se uma data ISO/BR (com ou sem timezone/ms) está dentro da janela máxima."""
+        from core.live_validator import data_dentro_da_janela
+        return data_dentro_da_janela(data_str, max_dias=min(janela_dias, 45))
 
     def formatar_vaga(
         self,

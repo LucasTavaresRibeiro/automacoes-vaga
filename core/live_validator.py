@@ -1,0 +1,325 @@
+"""
+Validador profundo ao vivo de URLs de vagas (`core/live_validator.py`).
+Verifica diretamente na página de destino (incluindo JSON __NEXT_DATA__ da Gupy e JSON-LD):
+1. Link quebrado / 404 / 410 / vaga encerrada ou pausada.
+2. Regime real: detecta CLT / Efetivo (`vacancy_type_effective`, "Efetivo", "CLT", "Carteira Assinada")
+   oculto em agregadores como Remotar/LinkedIn/Guia de TI.
+3. Modalidade real: detecta Presencial / Híbrido (`workplaceType != remote`).
+4. Data real de publicação: bloqueia vagas com mais de `max_dias` (padrão 45 dias).
+5. Respeita erros temporários (403/429/5xx/timeout) sem gerar falsos positivos de encerrada.
+"""
+
+import json
+import logging
+import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Tuple
+import requests
+from bs4 import BeautifulSoup
+
+logger = logging.getLogger(__name__)
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/126.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+}
+
+MAX_DIAS_VAGA = 45
+
+RE_SINAIS_ENCERRADA = re.compile(
+    r"("
+    r"candidaturas?\s+encerradas?|inscri[cç][oõ]es\s+encerradas?|vaga\s+encerrada|"
+    r"vaga\s+pausada|vaga\s+inativa|vaga\s+expirada|vaga\s+finalizada|vaga\s+congelada|"
+    r"vaga\s+n[aã]o\s+encontrada|ops!\s*vaga\s+n[aã]o\s+encontrada|"
+    r"n[aã]o\s+est[aá]\s+mais\s+dispon[ií]vel|n[aã]o\s+aceita\s+mais\s+candidaturas|"
+    r"processo\s+seletivo\s+encerrado|esta\s+vaga\s+j[aá]\s+foi\s+preenchida|"
+    r"oportunidade\s+encerrada|projeto\s+finalizado|projeto\s+cancelado|"
+    r"este\s+projeto\s+foi\s+encerrado|job\s+not\s+found|no\s+longer\s+accepting\s+applications|"
+    r"this\s+job\s+is\s+no\s+longer\s+available|position\s+has\s+been\s+filled|"
+    r"position\s+has\s+been\s+closed|job\s+has\s+expired|this\s+job\s+posting\s+is\s+no\s+longer\s+active|"
+    r"p[aá]gina\s+n[aã]o\s+encontrada"
+    r")",
+    re.IGNORECASE,
+)
+
+RE_PJ_REAL = re.compile(
+    r"\b(pj|pessoa\s+jur[ií]dica|cnpj|cooperad[oa]|cooperativa|freelancer|freela|aut[oô]nom[oa]|"
+    r"prestador\s+de\s+servi[cç]os?|contractor|tempor[aá]ri[oa]|prazo\s+determinado|"
+    r"vacancy_type_legal_entity|vacancy_type_freelancer|vacancy_type_temporary|vacancy_type_outsource)\b",
+    re.IGNORECASE,
+)
+
+RE_CLT_EFETIVO_REAL = re.compile(
+    r"("
+    r"\bclt\b|\bc\.l\.t\.?\b|\befetivo\b|vacancy_type_effective|"
+    r"carteira\s+assinada|registro\s+em\s+carteira|regime\s+efetivo|"
+    r"contrata[cç][aã]o\s+clt|regime\s+clt|efetivo\s*[-–/]\s*clt|"
+    r"tipo\s+de\s+vaga\s*:?\s*efetivo|tipo\s+de\s+contrato\s*:?\s*efetivo"
+    r")",
+    re.IGNORECASE,
+)
+
+RE_HIBRIDO_PRESENCIAL_REAL = re.compile(
+    r"("
+    r"\bh[ií]brid[oa]\b|\bhybrid\b|semi[\s-]*presencial|"
+    r"(?<!n[aã]o\s)(?<!nao\s)\bpresencial\b|\bon[\s-]*site\b|\bonsite\b|"
+    r"atua[cç][aã]o\s+presencial|modelo\s+presencial|trabalho\s+presencial|"
+    r"modelo\s+h[ií]brido|trabalho\s+h[ií]brido|regime\s+h[ií]brido"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def parse_data_segura(data_str: Optional[str]) -> Optional[datetime]:
+    """Parseia qualquer data ISO/BR (com ou sem milissegundos/timezone) para UTC."""
+    if not data_str:
+        return None
+    raw = str(data_str).strip()
+    if not raw:
+        return None
+
+    # 1. Tenta extrair YYYY-MM-DD direto (cobre 100% dos ISO como 2026-04-09T15:53:03.265-03:00)
+    m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})", raw)
+    if m_iso:
+        try:
+            y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+            return datetime(y, mo, d, tzinfo=timezone.utc)
+        except ValueError:
+            pass
+
+    # 2. Tenta DD/MM/YYYY ou DD/MM/YY
+    m_br = re.match(r"^(\d{2})/(\d{2})/(\d{2,4})", raw)
+    if m_br:
+        try:
+            d, mo, y = int(m_br.group(1)), int(m_br.group(2)), int(m_br.group(3))
+            if y < 100:
+                y += 2000
+            return datetime(y, mo, d, tzinfo=timezone.utc)
+        except ValueError:
+            pass
+
+    return None
+
+
+def data_dentro_da_janela(data_str: Optional[str], max_dias: int = MAX_DIAS_VAGA) -> bool:
+    """Retorna False se a data for válida e mais antiga que `max_dias` atrás."""
+    dt = parse_data_segura(data_str)
+    if not dt:
+        return True
+    limite = datetime.now(timezone.utc) - timedelta(days=max_dias)
+    return dt >= limite
+
+
+@dataclass
+class LiveCheckResult:
+    url: str
+    estado: str  # "ATIVA" | "QUEBRADA_OU_ENCERRADA" | "CLT_EFETIVO" | "HIBRIDO_PRESENCIAL" | "ANTIGA" | "NAO_VERIFICADO"
+    motivo: str
+    tipo_contrato_real: Optional[str] = None
+    data_publicacao_real: Optional[str] = None
+
+
+def _inspecionar_gupy_html(url: str, html: str, max_dias: int) -> Optional[LiveCheckResult]:
+    """Extrai metadados oficiais exatos do __NEXT_DATA__ da página da vaga na Gupy."""
+    soup = BeautifulSoup(html, "html.parser")
+    nd = soup.find("script", id="__NEXT_DATA__")
+    if not nd or not nd.string:
+        return None
+    try:
+        data = json.loads(nd.string)
+        pp = data.get("props", {}).get("pageProps", {})
+        job = pp.get("job") or pp.get("initialJob") or {}
+        if not isinstance(job, dict) or not job:
+            # Se a página Gupy carregou sem objeto `job`, geralmente está expirada/404
+            if "404" in html or "não encontrada" in html.lower() or "encerrada" in html.lower():
+                return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", "Gupy sem objeto job (vaga encerrada/removida)")
+            return None
+
+        # 1. Status de publicação / encerramento / data de expiração
+        status_gupy = str(job.get("status") or "").lower()
+        if status_gupy and status_gupy not in ("published", "active", "open"):
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", f"Gupy status='{status_gupy}'")
+        if job.get("isPublished") is False:
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", "Gupy isPublished=False")
+        exp = str(job.get("expiresAt") or job.get("registerEndDate") or "")
+        dt_exp = parse_data_segura(exp)
+        if dt_exp and dt_exp < datetime.now(timezone.utc) - timedelta(days=1):
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", f"Gupy expirada em {exp[:10]}")
+
+        # 2. Data de publicação (máx 45 dias) — página individual usa `publishedAt`, listagem usa `publishedDate`
+        pub = str(job.get("publishedAt") or job.get("publishedDate") or job.get("createdAt") or "")
+        if pub and not data_dentro_da_janela(pub, max_dias):
+            return LiveCheckResult(url, "ANTIGA", f"Gupy publicada em {pub[:10]} (> {max_dias} dias)", data_publicacao_real=pub[:10])
+
+        # 3. Modalidade (workplaceType)
+        wp = job.get("workplace") or {}
+        wp_type = str(
+            job.get("workplaceType")
+            or (wp.get("type") if isinstance(wp, dict) else "")
+            or ""
+        ).lower()
+        if wp_type and "remote" not in wp_type:
+            return LiveCheckResult(url, "HIBRIDO_PRESENCIAL", f"Gupy workplaceType='{wp_type}'")
+
+        # 4. Regime (Efetivo/CLT vs PJ/Temp/Freela) — página individual usa `jobType`, listagem usa `type`
+        jtype = str(job.get("jobType") or job.get("type") or "").lower()
+        desc_txt = BeautifulSoup(
+            f"{job.get('description') or ''} {job.get('responsibilities') or ''} "
+            f"{job.get('prerequisites') or ''} {job.get('additionalInformation') or ''}",
+            "html.parser",
+        ).get_text(" ", strip=True)
+
+        if RE_HIBRIDO_PRESENCIAL_REAL.search(desc_txt[:3000]):
+            return LiveCheckResult(url, "HIBRIDO_PRESENCIAL", "Gupy menciona híbrido/presencial na descrição")
+
+        tem_pj = bool(RE_PJ_REAL.search(f"{jtype} {desc_txt}"))
+        if jtype in ("vacancy_type_effective", "effective", "clt") and not tem_pj:
+            return LiveCheckResult(url, "CLT_EFETIVO", f"Gupy oficial '{jtype}' (Efetivo/CLT)")
+        if RE_CLT_EFETIVO_REAL.search(desc_txt) and not tem_pj:
+            return LiveCheckResult(url, "CLT_EFETIVO", "Gupy descrição CLT/Efetivo sem PJ")
+
+        tipo_real = None
+        if "legal_entity" in jtype or re.search(r"\bpj\b|pessoa\s+jur[ií]dica", desc_txt, re.I):
+            tipo_real = "CLT ou PJ" if jtype == "vacancy_type_effective" else "PJ"
+        elif "temporary" in jtype or "outsource" in jtype:
+            tipo_real = "Temporário"
+        elif "freelancer" in jtype:
+            tipo_real = "Freelancer / Autônomo"
+
+        return LiveCheckResult(
+            url, "ATIVA", "Gupy validada ao vivo (Remoto + Não-CLT)",
+            tipo_contrato_real=tipo_real,
+            data_publicacao_real=pub[:10] if pub else None,
+        )
+    except Exception:
+        return None
+
+
+def _extrair_jsonld_job(soup: BeautifulSoup) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """Extrai (datePosted, employmentType, jobLocationType) do JSON-LD JobPosting se existir."""
+    for sc in soup.find_all("script", type="application/ld+json"):
+        try:
+            raw = json.loads(sc.string or "")
+            objs = raw if isinstance(raw, list) else [raw]
+            for obj in objs:
+                if isinstance(obj, dict) and obj.get("@type") == "JobPosting":
+                    dp = obj.get("datePosted")
+                    et = obj.get("employmentType")
+                    if isinstance(et, list):
+                        et = ", ".join(str(x) for x in et)
+                    jlt = obj.get("jobLocationType")
+                    return (str(dp) if dp else None, str(et) if et else None, str(jlt) if jlt else None)
+        except Exception:
+            continue
+    return None, None, None
+
+
+def verificar_url_ao_vivo(url: str, max_dias: int = MAX_DIAS_VAGA, timeout: int = 12) -> LiveCheckResult:
+    """
+    Executa validação profunda ao vivo de uma única URL de vaga.
+    - 404/410/DNS quebrado/página encerrada -> QUEBRADA_OU_ENCERRADA
+    - 401/403/429/5xx/Cloudflare/Timeout -> NAO_VERIFICADO (nunca falso positivo)
+    - 200 -> valida Gupy __NEXT_DATA__, JSON-LD e texto real contra CLT/Efetivo, Híbrido/Presencial e > max_dias
+    """
+    if not url or not str(url).startswith("http"):
+        return LiveCheckResult(str(url), "QUEBRADA_OU_ENCERRADA", "URL inválida")
+
+    u_low = url.lower()
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=True)
+        code = resp.status_code
+
+        if code in (404, 410):
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", f"Link quebrado (HTTP {code})")
+        if code in (401, 403, 429) or code >= 500:
+            return LiveCheckResult(url, "NAO_VERIFICADO", f"HTTP {code} temporário/anti-bot")
+        if code != 200:
+            return LiveCheckResult(url, "NAO_VERIFICADO", f"HTTP {code}")
+
+        html = resp.text or ""
+        html_low = html.lower()
+        if "just a moment..." in html_low[:3000] or "cf-browser-verification" in html_low[:4000]:
+            return LiveCheckResult(url, "NAO_VERIFICADO", "Cloudflare challenge")
+
+        # Verifica se redirecionou de volta para home/listagem genérica (link expirado)
+        final_path = requests.utils.urlparse(resp.url).path.rstrip("/")
+        orig_path = requests.utils.urlparse(url).path.rstrip("/")
+        if len(orig_path) > 15 and final_path in ("", "/vagas", "/jobs", "/buscar-vagas", "/vagas-emprego"):
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", f"Redirecionou para listagem/home ({resp.url})")
+
+        # Tratamento especializado para Gupy (lê JSON oficial __NEXT_DATA__)
+        if "gupy.io" in u_low or "gupy.io" in resp.url.lower():
+            res_gupy = _inspecionar_gupy_html(url, html, max_dias)
+            if res_gupy:
+                return res_gupy
+
+        soup = BeautifulSoup(html, "html.parser")
+        # Remove scripts/styles antes de ler o texto visível
+        dp_ld, et_ld, jlt_ld = _extrair_jsonld_job(soup)
+        for tag in soup(["script", "style", "noscript"]):
+            tag.decompose()
+        texto_visivel = soup.get_text(" ", strip=True)
+        texto_curto = texto_visivel[:8000]
+
+        # 1. Vaga encerrada / removida no texto visível
+        m_enc = RE_SINAIS_ENCERRADA.search(texto_curto)
+        if m_enc:
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", f"Texto: '{m_enc.group(0)}'")
+
+        # 2. Data via JSON-LD (> max_dias)
+        if dp_ld and not data_dentro_da_janela(dp_ld, max_dias):
+            return LiveCheckResult(url, "ANTIGA", f"JSON-LD datePosted={dp_ld[:10]} (> {max_dias} dias)", data_publicacao_real=dp_ld[:10])
+
+        # 3. Modalidade Híbrida/Presencial no conteúdo real (ignora portais 100% freelancer)
+        is_freela = any(f in u_low for f in ["99freelas.com.br", "workana.com"])
+        if not is_freela:
+            m_mod = RE_HIBRIDO_PRESENCIAL_REAL.search(texto_curto[:4000])
+            if m_mod:
+                return LiveCheckResult(url, "HIBRIDO_PRESENCIAL", f"Página real menciona '{m_mod.group(0)}'")
+
+        # 4. CLT / Efetivo real na página (sem menção a PJ/Cooperado/Freela/Temporário)
+        if not is_freela and "vagaspj.com.br" not in u_low:
+            tem_pj = bool(RE_PJ_REAL.search(texto_curto))
+            tem_clt = bool(RE_CLT_EFETIVO_REAL.search(texto_curto))
+            if tem_clt and not tem_pj:
+                return LiveCheckResult(url, "CLT_EFETIVO", "Página real indica CLT/Efetivo sem PJ")
+            if et_ld and "full_time" not in et_ld.lower() and "clt" in et_ld.lower() and not tem_pj:
+                return LiveCheckResult(url, "CLT_EFETIVO", f"JSON-LD employmentType='{et_ld}'")
+
+        return LiveCheckResult(
+            url, "ATIVA", "Link validado ao vivo",
+            data_publicacao_real=dp_ld[:10] if dp_ld else None,
+        )
+    except requests.exceptions.ConnectionError as e:
+        err_s = str(e).lower()
+        if "nameresolutionerror" in err_s or "getaddrinfo failed" in err_s:
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", "Domínio/DNS inexistente")
+        return LiveCheckResult(url, "NAO_VERIFICADO", "Erro de conexão temporário")
+    except Exception as e:
+        return LiveCheckResult(url, "NAO_VERIFICADO", f"Timeout/rede ({type(e).__name__})")
+
+
+def auditar_urls_em_lote(
+    urls: List[str],
+    max_dias: int = MAX_DIAS_VAGA,
+    max_workers: int = 12,
+) -> Dict[str, LiveCheckResult]:
+    """Audita uma lista de URLs em paralelo com segurança."""
+    resultados: Dict[str, LiveCheckResult] = {}
+    if not urls:
+        return resultados
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        fut_map = {pool.submit(verificar_url_ao_vivo, u, max_dias): u for u in urls}
+        for fut in as_completed(fut_map):
+            u = fut_map[fut]
+            try:
+                resultados[u] = fut.result()
+            except Exception as e:
+                resultados[u] = LiveCheckResult(u, "NAO_VERIFICADO", str(e))
+    return resultados

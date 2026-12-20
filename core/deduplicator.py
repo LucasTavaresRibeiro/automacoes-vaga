@@ -4,6 +4,8 @@ Garante que a mesma vaga vinda de diferentes portais ou com UTMs diferentes
 seja reconhecida como duplicata e nunca volte à fila se já estiver no histórico.
 """
 
+import base64
+import json
 import re
 import unicodedata
 from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
@@ -53,6 +55,17 @@ def normalizar_url(url: str) -> str:
             netloc = netloc[4:]
 
         path = re.sub(r"/+$", "", parsed.path or "")
+        # Normaliza URLs Gupy /job/<base64(jobId)> -> /jobs/<jobId> para evitar duplicata entre Gupy e Remotar
+        if "gupy.io" in netloc and path.startswith("/job/"):
+            b64 = path.split("/job/", 1)[1].split("/")[0]
+            try:
+                pad = "=" * (-len(b64) % 4)
+                decoded = json.loads(base64.b64decode(b64 + pad).decode("utf-8", errors="ignore"))
+                if isinstance(decoded, dict) and decoded.get("jobId"):
+                    path = f"/jobs/{decoded['jobId']}"
+                    return urlunparse((scheme, netloc, path, "", "", ""))
+            except Exception:
+                pass
         # Remove parâmetros de tracking mantendo parâmetros úteis (ex: codvaga, id)
         query_pairs = [
             (k, v)

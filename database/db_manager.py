@@ -7,6 +7,12 @@ from datetime import datetime
 
 from core.deduplicator import normalizar_url, gerar_chave_dedup
 from core.contract_classifier import classificar_vaga
+from core.live_validator import (
+    MAX_DIAS_VAGA,
+    auditar_urls_em_lote,
+    data_dentro_da_janela,
+    verificar_url_ao_vivo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +268,12 @@ class JobDatabase:
                 )
             return "DUPLICADA", None
 
-        # 2. Classificador rigoroso PJ/Não-CLT + Anti-ruído + Score
+        # 1b. Trava rígida de janela máxima (45 dias)
+        data_pub = str(dados_vaga.get("Data_Publicacao") or "").strip()
+        if data_pub and not data_dentro_da_janela(data_pub, max_dias=MAX_DIAS_VAGA):
+            return "ANTIGA", None
+
+        # 2. Classificador rigoroso PJ/Não-CLT + Anti-ruído + 100% Remoto + Score
         cls = classificar_vaga(
             titulo=titulo,
             descricao=dados_vaga.get("Descricao", ""),
@@ -276,10 +287,27 @@ class JobDatabase:
         if not cls.aprovada:
             return cls.motivo_rejeicao or "RUIDO_AREA", None
 
+        # 2b. Se a URL de destino for Gupy (mesmo vinda via Remotar/Consultorias) e o regime não estiver
+        # confirmado como PJ/Temp/Freela, valida na página real da Gupy antes de salvar (bloqueia Efetivo/Híbrido/404/>45d!)
+        tipo_final = cls.tipo_contrato
+        if "gupy.io" in id_vaga.lower() and tipo_final == "Indefinido":
+            live = verificar_url_ao_vivo(id_vaga, max_dias=MAX_DIAS_VAGA, timeout=10)
+            if live.estado == "CLT_EFETIVO":
+                return "CLT_PURO", None
+            if live.estado == "HIBRIDO_PRESENCIAL":
+                return "MODALIDADE", None
+            if live.estado == "ANTIGA":
+                return "ANTIGA", None
+            if live.estado == "QUEBRADA_OU_ENCERRADA":
+                return "ENCERRADA", None
+            if live.tipo_contrato_real:
+                tipo_final = live.tipo_contrato_real
+            if live.data_publicacao_real and not data_pub:
+                data_pub = live.data_publicacao_real
+
         # 3. Inserção segura
         url_norm = normalizar_url(id_vaga)
         chave_dedup = gerar_chave_dedup(titulo, empresa)
-        data_pub = dados_vaga.get("Data_Publicacao") or ""
 
         try:
             cursor = self.conn.cursor()
@@ -302,7 +330,7 @@ class JobDatabase:
                 None,
                 "Aberta",
                 portal,
-                cls.tipo_contrato,
+                tipo_final,
                 cls.modalidade,
                 cls.categoria,
                 cls.score_aderencia,
@@ -365,93 +393,116 @@ class JobDatabase:
             return None
 
     def verificar_vaga_ativa_url(self, url: str) -> Tuple[str, str]:
-        """
-        Faz checagem HTTP segura na URL da vaga.
-        REGRA DE SEGURANÇA: Erros temporários de rede / anti-bot (403, 429, 5xx, timeout)
-        NUNCA classificam a vaga como encerrada — retornam ("NAO_VERIFICADO", motivo).
+        """Delega para o validador profundo ao vivo (nunca marca 403/429/5xx/timeout como encerrada)."""
+        live = verificar_url_ao_vivo(url, max_dias=MAX_DIAS_VAGA)
+        if live.estado == "QUEBRADA_OU_ENCERRADA":
+            return "ENCERRADA", live.motivo
+        if live.estado == "NAO_VERIFICADO":
+            return "NAO_VERIFICADO", live.motivo
+        return "ATIVA", live.motivo
 
-        Retorna (estado, motivo):
-          estado in {"ATIVA", "ENCERRADA", "NAO_VERIFICADO"}
+    def auditar_vagas_encerradas(self, max_dias: int = MAX_DIAS_VAGA, remover_invalidas: bool = True) -> Dict[str, int]:
         """
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-            "Accept-Language": "pt-BR,pt;q=0.9",
+        Checkup completo e concorrente das vagas ATIVAS na fila ('Coletada', 'Aberta', 'Analisada'):
+        1. Revalida data (máx 45 dias) e regras rígidas (zero Híbrido/Presencial/CLT).
+        2. Testa ao vivo todas as URLs em paralelo (detectando 404/quebradas/encerradas,
+           Efetivo/CLT oculto na Gupy/página real, Híbrido/Presencial real e > 45 dias).
+        3. Ignora erros temporários (403/429/5xx/timeout) sem falso positivo.
+        4. NUNCA toca em vagas de 'Candidatado', 'Descartada' ou 'Encerrada'.
+        """
+        stats = {
+            "encerradas": 0,
+            "removidas_clt": 0,
+            "removidas_modalidade": 0,
+            "removidas_antigas": 0,
+            "removidas_quebradas": 0,
+            "ativas": 0,
+            "nao_verificadas": 0,
         }
         try:
-            resp = requests.get(url, headers=headers, timeout=12, allow_redirects=True)
-            status = resp.status_code
-
-            # Bloqueios temporários / rate limit / erro de servidor -> NÃO marcar encerrada!
-            if status in (401, 403, 429) or status >= 500:
-                return "NAO_VERIFICADO", f"Bloqueio/erro temporário (HTTP {status})"
-
-            # Somente 404 / 410 confirmam remoção definitiva
-            if status in (404, 410):
-                return "ENCERRADA", f"Página removida (HTTP {status})"
-
-            if status != 200:
-                return "NAO_VERIFICADO", f"Status HTTP {status}"
-
-            texto = resp.text.lower()
-
-            # Evita falso positivo em páginas de desafio Cloudflare/Captcha
-            if "just a moment..." in texto or "cf-browser-verification" in texto or "captcha" in texto[:3000]:
-                return "NAO_VERIFICADO", "Página protegida por anti-bot/challenge"
-
-            sinais_encerramento = [
-                "candidaturas encerradas",
-                "inscrições encerradas",
-                "inscricoes encerradas",
-                "vaga encerrada",
-                "vaga pausada",
-                "vaga inativa",
-                "vaga expirada",
-                "vaga finalizada",
-                "não está mais disponível",
-                "nao esta mais disponivel",
-                "não aceita mais candidaturas",
-                "no longer accepting applications",
-                "this job is no longer available",
-                "processo seletivo encerrado",
-                "esta vaga já foi preenchida",
-                "ops! vaga não encontrada",
-                "vaga não encontrada",
-                "oportunidade encerrada",
-                "projeto finalizado",
-                "projeto cancelado",
-                "este projeto foi encerrado",
-            ]
-            for sinal in sinais_encerramento:
-                if sinal in texto:
-                    return "ENCERRADA", f"Detectado: '{sinal}'"
-
-            return "ATIVA", "Ativa"
-        except Exception as e:
-            return "NAO_VERIFICADO", f"Erro de rede/timeout ({type(e).__name__})"
-
-    def auditar_vagas_encerradas(self) -> Dict[str, int]:
-        """
-        Varre apenas vagas ATIVAS na fila ('Coletada', 'Aberta', 'Analisada') e marca como 'Encerrada'
-        somente as confirmadas como encerradas/404. Ignora 403/429/5xx/timeout.
-        NUNCA altera vagas em 'Candidatado' ou 'Descartada'.
-        """
-        stats = {"encerradas": 0, "ativas": 0, "nao_verificadas": 0}
-        try:
             cursor = self.conn.cursor()
-            cursor.execute("SELECT ID_Vaga, Titulo FROM vagas WHERE Status IN ('Coletada', 'Aberta', 'Analisada')")
-            vagas = cursor.fetchall()
+            cursor.execute(
+                "SELECT ID_Vaga, Titulo, Descricao, Localizacao, Portal, Tipo_Contrato, Data_Publicacao "
+                "FROM vagas WHERE Status IN ('Coletada', 'Aberta', 'Analisada')"
+            )
+            vagas = [dict(r) for r in cursor.fetchall()]
+            if not vagas:
+                return stats
 
-            for vaga in vagas:
-                url = vaga["ID_Vaga"]
-                estado, motivo = self.verificar_vaga_ativa_url(url)
-                if estado == "ENCERRADA":
-                    cursor.execute(
-                        "UPDATE vagas SET Status = 'Encerrada', Analise_IA = ? WHERE ID_Vaga = ?",
-                        (motivo, url),
-                    )
-                    stats["encerradas"] += 1
-                    logger.info("Vaga marcada como Encerrada (%s): %s", motivo, vaga["Titulo"])
-                elif estado == "ATIVA":
+            # Passo 1: Filtro offline rápido (data > 45 dias, Híbrido/Presencial/Não informado, CLT puro)
+            candidatas_live = []
+            for v in vagas:
+                url = v["ID_Vaga"]
+                dpub = v.get("Data_Publicacao") or ""
+                if dpub and not data_dentro_da_janela(dpub, max_dias=max_dias):
+                    cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
+                    stats["removidas_antigas"] += 1
+                    continue
+
+                cls = classificar_vaga(
+                    titulo=v.get("Titulo") or "",
+                    descricao=v.get("Descricao") or "",
+                    localizacao=v.get("Localizacao") or "",
+                    portal=v.get("Portal") or identificar_portal_por_url(url),
+                    badge_contrato=v.get("Tipo_Contrato") if v.get("Tipo_Contrato") != "Indefinido" else "",
+                    exigir_remoto=True,
+                )
+                if not cls.aprovada:
+                    cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
+                    if cls.motivo_rejeicao == "CLT_PURO":
+                        stats["removidas_clt"] += 1
+                    elif cls.motivo_rejeicao == "MODALIDADE":
+                        stats["removidas_modalidade"] += 1
+                    else:
+                        stats["removidas_quebradas"] += 1
+                    continue
+
+                candidatas_live.append(v)
+
+            self.conn.commit()
+
+            # Passo 2: Validação ao vivo concorrente das URLs restantes
+            urls = [v["ID_Vaga"] for v in candidatas_live]
+            resultados = auditar_urls_em_lote(urls, max_dias=max_dias, max_workers=12)
+
+            for v in candidatas_live:
+                url = v["ID_Vaga"]
+                res = resultados.get(url)
+                if not res:
+                    stats["nao_verificadas"] += 1
+                    continue
+
+                if res.estado == "QUEBRADA_OU_ENCERRADA":
+                    if remover_invalidas:
+                        cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
+                        stats["removidas_quebradas"] += 1
+                    else:
+                        cursor.execute(
+                            "UPDATE vagas SET Status = 'Encerrada', Analise_IA = ? WHERE ID_Vaga = ?",
+                            (res.motivo, url),
+                        )
+                        stats["encerradas"] += 1
+                elif res.estado == "CLT_EFETIVO":
+                    cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
+                    stats["removidas_clt"] += 1
+                elif res.estado == "HIBRIDO_PRESENCIAL":
+                    cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
+                    stats["removidas_modalidade"] += 1
+                elif res.estado == "ANTIGA":
+                    cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
+                    stats["removidas_antigas"] += 1
+                elif res.estado == "ATIVA":
+                    # Atualiza metadados reais descobertos (ex.: Data_Publicacao ou Tipo_Contrato real)
+                    if res.tipo_contrato_real and (v.get("Tipo_Contrato") in (None, "", "Indefinido")):
+                        cursor.execute(
+                            "UPDATE vagas SET Tipo_Contrato = ? WHERE ID_Vaga = ?",
+                            (res.tipo_contrato_real, url),
+                        )
+                    if res.data_publicacao_real and not v.get("Data_Publicacao"):
+                        cursor.execute(
+                            "UPDATE vagas SET Data_Publicacao = ? WHERE ID_Vaga = ?",
+                            (res.data_publicacao_real, url),
+                        )
                     stats["ativas"] += 1
                 else:
                     stats["nao_verificadas"] += 1

@@ -143,7 +143,7 @@ RE_HIBRIDO = re.compile(
     re.IGNORECASE,
 )
 RE_PRESENCIAL = re.compile(
-    r"\b(presencial|on[\s-]*site|onsite|in[\s-]*office)\b",
+    r"(?<!n[aã]o\s)(?<!nao\s)\b(presencial|on[\s-]*site|onsite|in[\s-]*office)\b",
     re.IGNORECASE,
 )
 
@@ -178,33 +178,20 @@ def detectar_modalidade(
     descricao: str = "",
     portal: str = "",
 ) -> str:
-    if portal in PORTAIS_FREELANCER or portal == "Remotar":
+    if portal in PORTAIS_FREELANCER:
         return "Remoto"
 
-    prioridade = f"{badge_modalidade} {localizacao} {titulo}".strip()
-    if RE_REMOTO.search(prioridade):
-        # Cuidado com "remoto e presencial" ou "híbrido (remoto + presencial)"
-        if RE_HIBRIDO.search(prioridade):
-            return "Híbrido"
-        return "Remoto"
-    if RE_HIBRIDO.search(prioridade):
+    # ZERO TOLERÂNCIA: checa Híbrido ou Presencial em TODO o texto (mesmo em Remotar/Sólides/VagasPJ!)
+    tudo_curto = f"{badge_modalidade} {localizacao} {titulo} {(descricao or '')[:3000]}".strip()
+    if RE_HIBRIDO.search(tudo_curto):
         return "Híbrido"
-    if RE_PRESENCIAL.search(prioridade):
+    if RE_PRESENCIAL.search(tudo_curto):
         return "Presencial"
 
-    # Checa na descrição
-    desc_curta = (descricao or "")[:2500]
-    has_rem = bool(RE_REMOTO.search(desc_curta))
-    has_hib = bool(RE_HIBRIDO.search(desc_curta))
-    has_pre = bool(RE_PRESENCIAL.search(desc_curta))
-
-    if has_rem and not has_hib and not has_pre:
+    if portal == "Remotar":
         return "Remoto"
-    if has_hib:
-        return "Híbrido"
-    if has_pre and not has_rem:
-        return "Presencial"
-    if has_rem:
+
+    if RE_REMOTO.search(tudo_curto):
         return "Remoto"
     return "Não informado"
 
@@ -263,9 +250,9 @@ def classificar_vaga(
     if portal != "Internacional (EN)" and RE_EXTERIOR.search(loc_check) and not RE_BRASIL.search(loc_check):
         return ClassificacaoVaga(False, "EXTERIOR", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
-    # 4. Modalidade
+    # 4. Modalidade — APENAS 100% REMOTO (bloqueia Híbrido, Presencial e Não informado)
     modalidade = detectar_modalidade(badge_modalidade, localizacao, titulo, descricao, portal)
-    if exigir_remoto and modalidade in ("Presencial", "Híbrido"):
+    if exigir_remoto and modalidade != "Remoto":
         return ClassificacaoVaga(False, "MODALIDADE", "Indefinido", modalidade, "Sistemas / TI", 0)
 
     # 5. Classificação Rigorosa de Contratação

@@ -182,15 +182,17 @@ if st.sidebar.button("🚀 Rodar Robô de Coleta", type="primary", use_container
     st.rerun()
 
 if st.sidebar.button("🔎 Verificar Vagas Encerradas", use_container_width=True):
-    with st.sidebar.status("Checando links das vagas ativas...", expanded=True) as status_box:
+    with st.sidebar.status("Auditando links, regime, modalidade e data (máx 45 dias)...", expanded=True) as status_box:
         db = JobDatabase()
         db.inicializar_banco()
-        stats = db.auditar_vagas_encerradas()
+        stats = db.auditar_vagas_encerradas(max_dias=45, remover_invalidas=False)
         sincronizar_db_github()
+        limpas = stats["removidas_clt"] + stats["removidas_modalidade"] + stats["removidas_antigas"] + stats["removidas_quebradas"]
         status_box.update(
             label=(
                 f"✔️ Auditoria: {stats['encerradas']} encerrada(s) | "
-                f"{stats['ativas']} ativa(s) | {stats['nao_verificadas']} não verificada(s)"
+                f"{limpas} CLT/Híbrido/Antiga removida(s) | "
+                f"{stats['ativas']} ativa(s) | {stats['nao_verificadas']} não verif."
             ),
             state="complete",
             expanded=False,
@@ -341,7 +343,7 @@ else:
 
         if not df_fila.empty:
             df_view = df_fila[
-                ["Titulo", "Empresa", "Portal", "Tipo_Contrato", "Modalidade", "Categoria", "Score_Aderencia", "ID_Vaga", "Data_Coleta", "Outras_Fontes"]
+                ["Titulo", "Empresa", "Portal", "Tipo_Contrato", "Modalidade", "Categoria", "Score_Aderencia", "ID_Vaga", "Data_Publicacao", "Data_Coleta", "Outras_Fontes"]
             ].copy()
             df_view.insert(0, "Candidatou?", False)
             df_view.insert(1, "Lixeira?", False)
@@ -353,7 +355,7 @@ else:
                 hide_index=True,
                 disabled=[
                     "Titulo", "Empresa", "Portal", "Tipo_Contrato", "Modalidade",
-                    "Categoria", "Score_Aderencia", "ID_Vaga", "Data_Coleta", "Outras_Fontes"
+                    "Categoria", "Score_Aderencia", "ID_Vaga", "Data_Publicacao", "Data_Coleta", "Outras_Fontes"
                 ],
                 column_config={
                     "Candidatou?": st.column_config.CheckboxColumn("✅ Candidatou?", default=False),
@@ -369,6 +371,7 @@ else:
                         "Score", min_value=0, max_value=100, format="%d%%", width="small"
                     ),
                     "ID_Vaga": st.column_config.LinkColumn("Link", display_text="Acessar Vaga"),
+                    "Data_Publicacao": st.column_config.TextColumn("Publicada em", width="small"),
                     "Data_Coleta": st.column_config.DatetimeColumn("Coletada em", format="DD/MM/YYYY HH:mm"),
                     "Outras_Fontes": st.column_config.TextColumn("Também em", width="small"),
                 },
