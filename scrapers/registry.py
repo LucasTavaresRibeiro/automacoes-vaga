@@ -1,6 +1,8 @@
 """
 Registro central de todos os scrapers modulares do Job Hunter AI.
-Ordem de execução: prioriza APIs JSON rápidas e portais de nicho PJ/TI/Remoto.
+- Portais BR ativos (100% HTTP/JSON/HTML puro).
+- Módulo Internacional (EN) opcional, DESLIGADO por padrão (`incluir_vagas_ingles=False`).
+- Portais bloqueados por anti-bot/Cloudflare isolados em espera (sem quebrar a coleta).
 """
 
 from typing import List, Type
@@ -8,23 +10,28 @@ from scrapers.base import BaseScraper
 from scrapers.vagaspj import VagasPJScraper
 from scrapers.solides import SolidesScraper
 from scrapers.gupy import GupyScraper
+from scrapers.linkedin import LinkedInScraper
 from scrapers.remotar import RemotarScraper
 from scrapers.apinfo import APInfoScraper
 from scrapers.programathor import ProgramaThorScraper
 from scrapers.nerdin import NerdinScraper
 from scrapers.geekhunter import GeekHunterScraper
 from scrapers.trampos import TramposScraper
-from scrapers.linkedin import LinkedInScraper
+from scrapers.guiadeti import GuiaDeTIScraper
+from scrapers.github_vagas import GitHubVagasScraper
+from scrapers.consultorias_ti import ConsultoriasTIScraper
 from scrapers.infojobs import InfoJobsScraper
 from scrapers.catho import CathoScraper
+from scrapers.bebee import BeBeeScraper
 from scrapers.freelas99 import Freelas99Scraper
 from scrapers.workana import WorkanaScraper
 from scrapers.ats_publicos import ATSPublicosScraper
+from scrapers.internacional import InternacionalScraper
 from scrapers.vagascom import VagasComScraper
 from scrapers.indeed import IndeedScraper
 from scrapers.jooble import JoobleScraper
 
-# Portais ativos na coleta padrão (ordenados por estabilidade e aderência PJ/Remoto)
+# Portais brasileiros ativos na coleta padrão (PT-BR)
 SCRAPERS_ATIVOS: List[Type[BaseScraper]] = [
     # Originais otimizados (HTTP/JSON puro)
     VagasPJScraper,
@@ -34,22 +41,30 @@ SCRAPERS_ATIVOS: List[Type[BaseScraper]] = [
     # Prioridade 1 — TI / PJ / Remoto BR
     RemotarScraper,
     APInfoScraper,
-    ProgramaThorScraper,
+    GuiaDeTIScraper,
+    GitHubVagasScraper,
+    ConsultoriasTIScraper,
     NerdinScraper,
+    ProgramaThorScraper,
     GeekHunterScraper,
     TramposScraper,
-    # Prioridade 2 — Alto Volume BR
+    # Prioridade 2 — Alto Volume BR (filtro rígido PJ/Não-CLT)
     InfoJobsScraper,
     CathoScraper,
-    # Prioridade 3 — Freelancer / Projetos
+    BeBeeScraper,
+    # Prioridade 3 — Freelancer / Projetos BR
     Freelas99Scraper,
     WorkanaScraper,
-    # Prioridade 4 — ATS Públicos (Greenhouse / Lever)
+    # Prioridade 4 — ATS Públicos (Greenhouse / Lever BR; sem Kenoby)
     ATSPublicosScraper,
 ]
 
-# Portais em monitoramento/espera por bloqueio anti-bot (Cloudflare 403),
-# mantidos isolados caso queira habilitar/testar novamente no futuro
+# Módulo opcional desligado por padrão (incluir_vagas_ingles=False)
+SCRAPERS_INTERNACIONAIS_OPCIONAIS: List[Type[BaseScraper]] = [
+    InternacionalScraper,
+]
+
+# Portais em espera por bloqueio anti-bot/Cloudflare (HTTP 403)
 SCRAPERS_BLOQUEADOS_ESPERA: List[Type[BaseScraper]] = [
     VagasComScraper,
     IndeedScraper,
@@ -58,4 +73,6 @@ SCRAPERS_BLOQUEADOS_ESPERA: List[Type[BaseScraper]] = [
 
 TODOS_PORTAIS_NOMES: List[str] = [
     cls.portal_name for cls in SCRAPERS_ATIVOS
+] + [
+    cls.portal_name for cls in SCRAPERS_INTERNACIONAIS_OPCIONAIS
 ]

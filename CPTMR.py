@@ -11,9 +11,18 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 from dotenv import load_dotenv
 
-from config.keywords import JANELA_DIAS_PADRAO, MAX_PAGINAS_PADRAO, QUERIES_PRINCIPAIS
+from config.keywords import (
+    INCLUIR_VAGAS_INGLES_PADRAO,
+    JANELA_DIAS_PADRAO,
+    MAX_PAGINAS_PADRAO,
+    QUERIES_PRINCIPAIS,
+)
 from database.db_manager import JobDatabase
-from scrapers.registry import SCRAPERS_ATIVOS, SCRAPERS_BLOQUEADOS_ESPERA
+from scrapers.registry import (
+    SCRAPERS_ATIVOS,
+    SCRAPERS_BLOQUEADOS_ESPERA,
+    SCRAPERS_INTERNACIONAIS_OPCIONAIS,
+)
 import notificacao_email
 
 load_dotenv()
@@ -27,6 +36,7 @@ def orquestrar_sistema(
     queries: Optional[List[str]] = None,
     max_paginas: int = MAX_PAGINAS_PADRAO,
     janela_dias: int = JANELA_DIAS_PADRAO,
+    incluir_vagas_ingles: bool = INCLUIR_VAGAS_INGLES_PADRAO,
     incluir_bloqueados: bool = False,
     portais_filtro: Optional[List[str]] = None,
     auditar_encerradas: bool = True,
@@ -53,6 +63,8 @@ def orquestrar_sistema(
 
     # 2. Seleção dos scrapers
     lista_classes = list(SCRAPERS_ATIVOS)
+    if incluir_vagas_ingles:
+        lista_classes.extend(SCRAPERS_INTERNACIONAIS_OPCIONAIS)
     if incluir_bloqueados:
         lista_classes.extend(SCRAPERS_BLOQUEADOS_ESPERA)
     if portais_filtro:

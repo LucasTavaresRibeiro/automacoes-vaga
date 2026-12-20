@@ -51,7 +51,20 @@ def identificar_portal_por_url(url: str) -> str:
         return "99Freelas"
     if "workana.com" in u:
         return "Workana"
-    if any(ats in u for ats in ["greenhouse.io", "lever.co", "workable.com", "inhire.app", "quickin.io", "kenoby.com"]):
+    if "guiadeti.com.br" in u:
+        return "Guia de TI"
+    if "github.com/" in u and "/issues/" in u:
+        return "GitHub Vagas"
+    if "bebee.com" in u:
+        return "beBee"
+    if any(c in u for c in ["pasqualisolution.com.br", "randstad.com.br", "roberthalf.com", "foursys.com.br"]):
+        return "Consultorias TI"
+    if any(g in u for g in ["remoteok.com", "remotive.com", "himalayas.app", "weworkremotely.com"]):
+        return "Internacional (EN)"
+    if any(ats in u for ats in [
+        "greenhouse.io", "lever.co", "workable.com", "inhire.app", "quickin.io",
+        "pandape.", "reachr.com.br", "recrutei.com.br", "abler.com.br", "jobconvo.com", "mindsight.com.br"
+    ]):
         return "ATS Públicos"
     return "Outro"
 

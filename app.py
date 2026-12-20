@@ -6,7 +6,11 @@ import pandas as pd
 import requests
 import streamlit as st
 
-from config.keywords import JANELA_DIAS_PADRAO, MAX_PAGINAS_PADRAO
+from config.keywords import (
+    INCLUIR_VAGAS_INGLES_PADRAO,
+    JANELA_DIAS_PADRAO,
+    MAX_PAGINAS_PADRAO,
+)
 from core.contract_classifier import detectar_categoria, detectar_modalidade
 from core.deduplicator import normalizar_url, gerar_chave_dedup
 from CPTMR import orquestrar_sistema
@@ -150,9 +154,14 @@ st.sidebar.header("Painel de Controle")
 with st.sidebar.expander("⚙️ Configurações de Coleta", expanded=False):
     janela_dias_cfg = st.slider("Janela de busca (dias)", min_value=7, max_value=45, value=JANELA_DIAS_PADRAO, step=1)
     max_paginas_cfg = st.slider("Profundidade (páginas/portal)", min_value=1, max_value=8, value=MAX_PAGINAS_PADRAO, step=1)
+    incluir_vagas_ingles_cfg = st.checkbox(
+        "🌍 Incluir vagas internacionais em inglês (RemoteOK, Remotive, Himalayas, WWR)",
+        value=INCLUIR_VAGAS_INGLES_PADRAO,
+        help="Desligado por padrão para manter o foco 100% em vagas brasileiras (PT-BR).",
+    )
 
 if st.sidebar.button("🚀 Rodar Robô de Coleta", type="primary", use_container_width=True):
-    with st.sidebar.status(f"Executando varredura ({len(TODOS_PORTAIS_NOMES)} portais ativos)...", expanded=True) as status_box:
+    with st.sidebar.status("Executando varredura multi-portais...", expanded=True) as status_box:
         log_placeholder = st.empty()
 
         def atualizar_progresso(msg: str):
@@ -162,6 +171,7 @@ if st.sidebar.button("🚀 Rodar Robô de Coleta", type="primary", use_container
             callback_progresso=atualizar_progresso,
             max_paginas=max_paginas_cfg,
             janela_dias=janela_dias_cfg,
+            incluir_vagas_ingles=incluir_vagas_ingles_cfg,
         )
         sincronizar_db_github()
         status_box.update(

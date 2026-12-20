@@ -258,9 +258,9 @@ def classificar_vaga(
         if not RE_TERMOS_AREA.search(titulo):
             return ClassificacaoVaga(False, "RUIDO_AREA", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
-    # 3. Nacionalidade (apenas Brasil)
+    # 3. Nacionalidade (apenas Brasil, exceto quando o módulo opcional Internacional estiver habilitado)
     loc_check = f"{localizacao} {titulo}"
-    if RE_EXTERIOR.search(loc_check) and not RE_BRASIL.search(loc_check):
+    if portal != "Internacional (EN)" and RE_EXTERIOR.search(loc_check) and not RE_BRASIL.search(loc_check):
         return ClassificacaoVaga(False, "EXTERIOR", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
     # 4. Modalidade

@@ -18,7 +18,6 @@ GREENHOUSE_BOARDS: List[Tuple[str, str]] = [
     ("quintoandar", "QuintoAndar"),
     ("vtex", "VTEX"),
     ("stone", "Stone"),
-    ("turing", "Turing"),
     ("gitlab", "GitLab"),
     ("datadog", "Datadog"),
     ("cloudwalk", "CloudWalk"),

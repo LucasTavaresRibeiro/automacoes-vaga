@@ -5,10 +5,11 @@ do Job Hunter AI.
 
 from typing import Dict, List
 
-# Configurações padrão de profundidade e janela temporal
+# Configurações padrão de profundidade, janela temporal e vagas em inglês
 JANELA_DIAS_PADRAO: int = 30
 MAX_PAGINAS_PADRAO: int = 5
 TIMEOUT_HTTP_PADRAO: int = 18
+INCLUIR_VAGAS_INGLES_PADRAO: bool = False  # Remotos internacionais/EN desligados por padrão
 
 # Matriz completa de palavras-chave por grupo/categoria
 KEYWORDS_POR_CATEGORIA: Dict[str, List[str]] = {
@@ -111,12 +112,16 @@ PORTAIS_NICHO_PJ_TECH = {
     "GeekHunter",
     "Remotar",
     "Trampos.co",
+    "Guia de TI",
+    "GitHub Vagas",
+    "Consultorias TI",
     "99Freelas",
     "Workana",
     "ATS Públicos",
     "LinkedIn",
     "Sólides",
     "Gupy",
+    "Internacional (EN)",
 }
 
 # Portais 100% freelancer/projetos
