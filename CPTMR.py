@@ -1,197 +1,171 @@
-import time
+"""
+Orquestrador Central do Job Hunter AI (Multi-Plataformas Modular).
+- Executa cada portal em bloco try/except independente com timeout.
+- Aplica deduplicação inteligente contra todas as abas (incluindo histórico protegido).
+- Classifica cada vaga com o filtro rígido PJ/Não-CLT e calcula score de aderência.
+- Gera e persiste relatório detalhado por portal no SQLite.
+"""
+
 import logging
-import os
-from typing import List, Optional, Dict, Any, Callable
+import time
+from typing import Any, Callable, Dict, List, Optional
 from dotenv import load_dotenv
+
+from config.keywords import JANELA_DIAS_PADRAO, MAX_PAGINAS_PADRAO, QUERIES_PRINCIPAIS
 from database.db_manager import JobDatabase
-from collectors.gupy_collector import GupyCollector
-from collectors.linkedin_collector import LinkedInCollector
-from collectors.solides_collector import SolidesCollector
-from collectors.programathor_collector import ProgramaThorCollector
-from collectors.vagascom_collector import VagasComCollector
-from collectors.vagaspj_collector import VagasPJCollector
-from collectors.infojobs_collector import InfoJobsCollector
+from scrapers.registry import SCRAPERS_ATIVOS, SCRAPERS_BLOQUEADOS_ESPERA
 import notificacao_email
 
 load_dotenv()
 
-# Configuração de logging conforme Clean Code
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
-def orquestrar_sistema(callback_progresso: Optional[Callable[[str], None]] = None) -> Dict[str, int]:
-    def reportar(msg: str):
+
+def orquestrar_sistema(
+    callback_progresso: Optional[Callable[[str], None]] = None,
+    queries: Optional[List[str]] = None,
+    max_paginas: int = MAX_PAGINAS_PADRAO,
+    janela_dias: int = JANELA_DIAS_PADRAO,
+    incluir_bloqueados: bool = False,
+    portais_filtro: Optional[List[str]] = None,
+    auditar_encerradas: bool = True,
+    db_path: str = "banco_vagas.db",
+) -> Dict[str, Any]:
+    def reportar(msg: str) -> None:
         logger.info(msg)
         if callback_progresso:
             callback_progresso(msg)
 
-    reportar("🚀 Iniciando o Job Hunter AI (Multi-Plataformas)...")
-    
-    # ==========================================
-    # 1. INICIALIZAÇÃO DOS MÓDULOS
-    # ==========================================
-    db = JobDatabase()
+    inicio = time.time()
+    reportar("🚀 Iniciando Job Hunter AI (Coleta Multi-Plataformas PJ & Remoto)...")
+
+    db = JobDatabase(db_path=db_path)
     db.inicializar_banco()
-    
-    # Limpa vagas antigas fora do filtro atual e audita encerradas
-    removidas = db.limpar_vagas_invalidas()
-    if removidas > 0:
-        reportar(f"🧹 {removidas} vaga(s) fora do escopo removida(s) do banco.")
-    reportar("🔎 Auditando vagas existentes no banco para detectar vagas encerradas...")
-    total_encerradas = db.auditar_vagas_encerradas()
-    if total_encerradas > 0:
-        reportar(f"🚫 {total_encerradas} vaga(s) antiga(s) marcada(s) como Encerrada.")
-    
-    coletor_gupy = GupyCollector()
-    coletor_linkedin = LinkedInCollector()
-    coletor_solides = SolidesCollector()
-    coletor_programathor = ProgramaThorCollector()
-    coletor_vagascom = VagasComCollector()
-    coletor_vagaspj = VagasPJCollector()
-    coletor_infojobs = InfoJobsCollector()
-    
-    # ==========================================
-    # 2. FASE DE COLETA
-    # ==========================================
-    termos_estrategicos = [
-        "Analista de Sustentação",
-        "Analista de Suporte",
-        "Suporte Técnico",
-        "HelpDesk",
-        "Suporte TI PJ",
-        "Sustentação PJ",
-        "Analista de Infraestrutura",
-        "Desenvolvedor RPA",
-        "UiPath",
-        "Low-Code",
-        "Analista de Sistemas"
-    ]
-    vagas_salvas_total = 0
-    
-    # --- GUPY ---
-    reportar("🌐 [1/6] Iniciando varredura na Gupy...")
-    try:
-        coletor_gupy.iniciar_navegador(headless=True)
-        for termo in termos_estrategicos:
-            reportar(f"▶️ Gupy: buscando '{termo}'...")
-            vagas_gupy = coletor_gupy.buscar_vagas(termo_busca=termo)
-            for vaga in vagas_gupy:
-                if db.salvar_vaga(vaga):
-                    vagas_salvas_total += 1
-            time.sleep(1)
-    except Exception as e:
-        logger.error("Erro na Gupy: %s", e)
-    finally:
-        coletor_gupy.fechar_navegador()
 
-    # --- PROGRAMATHOR ---
-    reportar("🌐 [2/6] Iniciando varredura no ProgramaThor...")
-    try:
-        coletor_programathor.iniciar_navegador()
-        for termo in termos_estrategicos:
-            reportar(f"▶️ ProgramaThor: buscando '{termo}'...")
-            vagas_programathor = coletor_programathor.buscar_vagas(termo_busca=termo)
-            for vaga in vagas_programathor:
-                if db.salvar_vaga(vaga):
-                    vagas_salvas_total += 1
-            time.sleep(1)
-    except Exception as e:
-        logger.error("Erro no ProgramaThor: %s", e)
-    finally:
-        coletor_programathor.fechar_navegador()
+    # 1. Auditoria segura de vagas encerradas (somente fila ativa; nunca altera histórico)
+    stats_enc = {"encerradas": 0, "ativas": 0, "nao_verificadas": 0}
+    if auditar_encerradas:
+        reportar("🔎 Verificando vagas ativas na fila para detectar encerramentos...")
+        stats_enc = db.auditar_vagas_encerradas()
+        if stats_enc["encerradas"] > 0:
+            reportar(f"🚫 {stats_enc['encerradas']} vaga(s) marcada(s) como Encerrada.")
 
-    # --- SÓLIDES ---
-    reportar("🌐 [3/6] Iniciando varredura na Sólides...")
-    try:
-        coletor_solides.iniciar_navegador()
-        for termo in termos_estrategicos:
-            reportar(f"▶️ Sólides: buscando '{termo}'...")
-            vagas_solides = coletor_solides.buscar_vagas(termo_busca=termo)
-            for vaga in vagas_solides:
-                if db.salvar_vaga(vaga):
-                    vagas_salvas_total += 1
-            time.sleep(1)
-    except Exception as e:
-        logger.error("Erro na Sólides: %s", e)
-    finally:
-        coletor_solides.fechar_navegador()
+    # 2. Seleção dos scrapers
+    lista_classes = list(SCRAPERS_ATIVOS)
+    if incluir_bloqueados:
+        lista_classes.extend(SCRAPERS_BLOQUEADOS_ESPERA)
+    if portais_filtro:
+        filtro_set = set(portais_filtro)
+        lista_classes = [cls for cls in lista_classes if cls.portal_name in filtro_set]
 
-    # --- VAGAS.COM ---
-    reportar("🌐 [4/6] Iniciando varredura no Vagas.com.br...")
-    try:
-        coletor_vagascom.iniciar_navegador(headless=True)
-        for termo in termos_estrategicos:
-            reportar(f"▶️ Vagas.com: buscando '{termo}'...")
-            vagas_vc = coletor_vagascom.buscar_vagas(termo_busca=termo)
-            for vaga in vagas_vc:
-                if db.salvar_vaga(vaga):
-                    vagas_salvas_total += 1
-            time.sleep(1)
-    except Exception as e:
-        logger.error("Erro no Vagas.com: %s", e)
-    finally:
-        coletor_vagascom.fechar_navegador()
+    termos = queries or QUERIES_PRINCIPAIS
+    total_portais = len(lista_classes)
 
-    # --- VAGASPJ ---
-    reportar("🌐 [5/7] Iniciando varredura no VagasPJ...")
-    try:
-        coletor_vagaspj.iniciar_navegador(headless=True)
-        for termo in termos_estrategicos:
-            reportar(f"▶️ VagasPJ: buscando '{termo}'...")
-            vagas_pj = coletor_vagaspj.buscar_vagas(termo_busca=termo)
-            for vaga in vagas_pj:
-                if db.salvar_vaga(vaga):
-                    vagas_salvas_total += 1
-            time.sleep(1)
-    except Exception as e:
-        logger.error("Erro no VagasPJ: %s", e)
-    finally:
-        coletor_vagaspj.fechar_navegador()
+    relatorio_portais: List[Dict[str, Any]] = []
+    totais = {
+        "novas": 0,
+        "brutas": 0,
+        "clt_puro": 0,
+        "ruido": 0,
+        "duplicadas": 0,
+        "encerradas": stats_enc["encerradas"],
+        "nao_verificadas": stats_enc["nao_verificadas"],
+    }
 
-    # --- INFOJOBS ---
-    reportar("🌐 [6/7] Iniciando varredura no InfoJobs...")
-    try:
-        coletor_infojobs.iniciar_navegador(headless=True)
-        for termo in termos_estrategicos:
-            reportar(f"▶️ InfoJobs: buscando '{termo}'...")
-            vagas_ij = coletor_infojobs.buscar_vagas(termo_busca=termo)
-            for vaga in vagas_ij:
-                if db.salvar_vaga(vaga):
-                    vagas_salvas_total += 1
-            time.sleep(1)
-    except Exception as e:
-        logger.error("Erro no InfoJobs: %s", e)
-    finally:
-        coletor_infojobs.fechar_navegador()
+    # 3. Execução isolada de cada portal
+    for idx, scraper_cls in enumerate(lista_classes, start=1):
+        portal_nome = scraper_cls.portal_name
+        reportar(f"🌐 [{idx}/{total_portais}] Coletando em {portal_nome}...")
 
-    # --- LINKEDIN ---
-    reportar("🌐 [7/7] Iniciando varredura no LinkedIn...")
-    try:
-        coletor_linkedin.iniciar_navegador()
+        entrada_relatorio = {
+            "portal": portal_nome,
+            "metodo": scraper_cls.metodo_coleta,
+            "status": "OK",
+            "brutas": 0,
+            "descartadas_clt": 0,
+            "descartadas_ruido": 0,
+            "ignoradas_dup": 0,
+            "novas": 0,
+            "observacao": "",
+        }
+
+        scraper = None
         try:
-            coletor_linkedin.login()
+            scraper = scraper_cls()
+            resultado = scraper.coletar(
+                queries=termos,
+                max_paginas=max_paginas,
+                janela_dias=janela_dias,
+            )
+            entrada_relatorio["status"] = resultado.status
+            entrada_relatorio["observacao"] = resultado.observacao
+            entrada_relatorio["brutas"] = len(resultado.vagas)
+            totais["brutas"] += len(resultado.vagas)
+
+            for vaga in resultado.vagas:
+                status_save, _ = db.salvar_vaga_classificada(vaga, exigir_remoto=True)
+                if status_save == "SALVA":
+                    entrada_relatorio["novas"] += 1
+                    totais["novas"] += 1
+                elif status_save == "CLT_PURO":
+                    entrada_relatorio["descartadas_clt"] += 1
+                    totais["clt_puro"] += 1
+                elif status_save == "DUPLICADA":
+                    entrada_relatorio["ignoradas_dup"] += 1
+                    totais["duplicadas"] += 1
+                else:
+                    # RUIDO_AREA, MODALIDADE, EXTERIOR, ENCERRADA
+                    entrada_relatorio["descartadas_ruido"] += 1
+                    totais["ruido"] += 1
+
+            reportar(
+                f"✅ {portal_nome}: {entrada_relatorio['brutas']} brutas → "
+                f"+{entrada_relatorio['novas']} novas | "
+                f"{entrada_relatorio['descartadas_clt']} CLT | "
+                f"{entrada_relatorio['ignoradas_dup']} dup/hist."
+            )
         except Exception as e:
-            logger.warning("Seguindo no LinkedIn em modo público/visitante: %s", e)
-        for termo in termos_estrategicos:
-            reportar(f"▶️ LinkedIn: buscando '{termo}'...")
-            vagas_linkedin = coletor_linkedin.buscar_vagas(termo_busca=termo)
-            for vaga in vagas_linkedin:
-                if db.salvar_vaga(vaga):
-                    vagas_salvas_total += 1
-            time.sleep(2)
-    except Exception as e:
-        logger.error("Erro no LinkedIn: %s", e)
-    finally:
-        coletor_linkedin.fechar_navegador()
-            
-    reportar(f"🏁 Varredura concluída! {vagas_salvas_total} novas vagas salvas e {total_encerradas} encerradas.")
+            logger.error("Erro isolado no portal %s: %s", portal_nome, e)
+            entrada_relatorio["status"] = "Erro"
+            entrada_relatorio["observacao"] = f"Exceção: {type(e).__name__}: {str(e)[:120]}"
+        finally:
+            if scraper:
+                scraper.fechar()
+
+        relatorio_portais.append(entrada_relatorio)
+
+    duracao = round(time.time() - inicio, 1)
+    relatorio_completo = {
+        "duracao_segundos": duracao,
+        "janela_dias": janela_dias,
+        "max_paginas": max_paginas,
+        "totais": totais,
+        "portais": relatorio_portais,
+    }
+    db.salvar_relatorio_coleta(relatorio_completo)
+
+    reportar(
+        f"🏁 Coleta finalizada em {duracao}s! "
+        f"+{totais['novas']} novas vagas na fila | "
+        f"{totais['clt_puro']} CLT bloqueadas | "
+        f"{totais['duplicadas']} duplicadas/histórico."
+    )
 
     try:
         notificacao_email.enviar_relatorio_email()
     except Exception as e:
-        logger.error(f"Erro ao disparar e-mail: {e}")
+        logger.warning("Envio de e-mail ignorado: %s", e)
 
-    return {"novas": vagas_salvas_total, "encerradas": total_encerradas}
+    return {
+        "novas": totais["novas"],
+        "encerradas": totais["encerradas"],
+        "clt_puro": totais["clt_puro"],
+        "brutas": totais["brutas"],
+        "duplicadas": totais["duplicadas"],
+        "relatorio": relatorio_completo,
+    }
+
 
 if __name__ == "__main__":
     orquestrar_sistema()
