@@ -43,7 +43,7 @@ RE_SINAIS_ENCERRADA = re.compile(
     r"este\s+projeto\s+foi\s+encerrado|job\s+not\s+found|no\s+longer\s+accepting\s+applications|"
     r"this\s+job\s+is\s+no\s+longer\s+available|position\s+has\s+been\s+filled|"
     r"position\s+has\s+been\s+closed|job\s+has\s+expired|this\s+job\s+posting\s+is\s+no\s+longer\s+active|"
-    r"p[aá]gina\s+n[aã]o\s+encontrada"
+    r"p[aá]gina\s+n[aã]o\s+encontrada|erro\s*172-097|volte\s+a\s+p[aá]gina\s+inicial"
     r")",
     re.IGNORECASE,
 )
@@ -220,17 +220,116 @@ def _extrair_jsonld_job(soup: BeautifulSoup) -> Tuple[Optional[str], Optional[st
     return None, None, None
 
 
+def _inspecionar_inhire_api(url: str, max_dias: int, timeout: int = 12) -> Optional[LiveCheckResult]:
+    """
+    Consulta a API pública oficial da InHire (`api.inhire.app/job-posts/public/pages/{uuid}`)
+    lendo `status`, `contractType`, `workplaceType`, `location`, `publishedAt`, `description`
+    e `settings` (incluindo perguntas do formulário como 'Pretensão salarial como CLT' ou 'modelo híbrido').
+    """
+    m = re.search(r"https?://([^.]+)\.inhire\.app/(?:[^/]+/)?vagas/([a-f0-9-]+)", url, re.IGNORECASE)
+    if not m:
+        return None
+    tenant, uid = m.group(1), m.group(2)
+    api_url = f"https://api.inhire.app/job-posts/public/pages/{uid}"
+    try:
+        r = requests.get(api_url, headers={**HEADERS, "X-Tenant": tenant}, timeout=timeout)
+        if r.status_code in (404, 410):
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", f"InHire API HTTP {r.status_code}")
+        if r.status_code != 200:
+            return LiveCheckResult(url, "NAO_VERIFICADO", f"InHire API HTTP {r.status_code}")
+        d = r.json()
+        if not isinstance(d, dict):
+            return None
+
+        # 1. Status
+        st = str(d.get("status") or "").lower()
+        if st and st not in ("published", "active", "open"):
+            return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", f"InHire status='{st}'")
+
+        # 2. Data de publicação (máx 45 dias)
+        pub = str(d.get("lastPublishedAt") or d.get("publishedAt") or d.get("createdAt") or "")
+        if pub and not data_dentro_da_janela(pub, max_dias):
+            return LiveCheckResult(url, "ANTIGA", f"InHire publicada em {pub[:10]} (> {max_dias} dias)", data_publicacao_real=pub[:10])
+
+        # 3. País/Localização (apenas Brasil)
+        loc = str(d.get("location") or "").strip()
+        loc_up = loc.upper()
+        if loc_up in ("CO", "MX", "AR", "CL", "PE", "US", "USA", "CA", "UK", "PT", "ES", "DE", "IN", "UY"):
+            return LiveCheckResult(url, "EXTERIOR", f"InHire location='{loc}' (fora do Brasil)")
+
+        # 4. Modalidade oficial + descrição + perguntas do formulário (settings)
+        wp = str(d.get("workplaceType") or "").lower()
+        if wp and "remote" not in wp and "remoto" not in wp:
+            return LiveCheckResult(url, "HIBRIDO_PRESENCIAL", f"InHire workplaceType='{wp}'")
+
+        desc_txt = BeautifulSoup(str(d.get("description") or ""), "html.parser").get_text(" ", strip=True)
+        settings_str = json.dumps(d.get("settings") or {}, ensure_ascii=False)
+        titulo_api = str(d.get("displayName") or "")
+        tudo_inhire = f"{titulo_api} {desc_txt} {settings_str}"
+
+        if RE_HIBRIDO_PRESENCIAL_REAL.search(tudo_inhire):
+            return LiveCheckResult(url, "HIBRIDO_PRESENCIAL", "InHire menciona híbrido/presencial na vaga ou formulário")
+
+        # 5. Regime oficial (contractType + perguntas CLT no formulário)
+        ct_raw = d.get("contractType") or []
+        if isinstance(ct_raw, list):
+            ct_list = [str(x).strip().lower() for x in ct_raw if x]
+        else:
+            ct_list = [str(ct_raw).strip().lower()] if ct_raw else []
+        ct_joined = " ".join(ct_list)
+
+        tem_pj_ct = bool(RE_PJ_REAL.search(ct_joined))
+        tem_clt_ct = bool(RE_CLT_EFETIVO_REAL.search(ct_joined))
+        tem_pj_txt = bool(RE_PJ_REAL.search(tudo_inhire))
+        tem_clt_txt = bool(RE_CLT_EFETIVO_REAL.search(tudo_inhire))
+
+        if (tem_clt_ct or tem_clt_txt) and not (tem_pj_ct or tem_pj_txt):
+            return LiveCheckResult(url, "CLT_EFETIVO", f"InHire CLT (contractType={ct_raw})")
+
+        # Se a vaga InHire não tem PJ/Cooperado/Freela/Temp nem no contractType nem na descrição
+        # e o contractType está explicitamente preenchido só com efetivo/fulltime/clt -> bloqueia
+        if ct_list and not tem_pj_ct and not tem_pj_txt:
+            return LiveCheckResult(url, "CLT_EFETIVO", f"InHire sem PJ (contractType={ct_raw})")
+
+        tipo_real = None
+        if tem_pj_ct and tem_clt_ct:
+            tipo_real = "CLT ou PJ"
+        elif "cooperado" in ct_joined:
+            tipo_real = "Cooperado"
+        elif "pj" in ct_joined or "pessoa" in ct_joined or tem_pj_txt:
+            tipo_real = "CLT ou PJ" if (tem_clt_ct or tem_clt_txt) else "PJ"
+        elif "tempor" in ct_joined:
+            tipo_real = "Temporário"
+        elif "freela" in ct_joined:
+            tipo_real = "Freelancer / Autônomo"
+
+        return LiveCheckResult(
+            url, "ATIVA", f"InHire validada (contractType={ct_raw}, wp={wp})",
+            tipo_contrato_real=tipo_real,
+            data_publicacao_real=pub[:10] if pub else None,
+        )
+    except Exception as e:
+        return LiveCheckResult(url, "NAO_VERIFICADO", f"InHire API erro ({type(e).__name__})")
+
+
 def verificar_url_ao_vivo(url: str, max_dias: int = MAX_DIAS_VAGA, timeout: int = 12) -> LiveCheckResult:
     """
     Executa validação profunda ao vivo de uma única URL de vaga.
-    - 404/410/DNS quebrado/página encerrada -> QUEBRADA_OU_ENCERRADA
+    - InHire -> consulta API oficial api.inhire.app (lê contractType, workplaceType, location, perguntas!)
+    - Gupy -> lê JSON oficial __NEXT_DATA__ (jobType, workplaceType, publishedAt, expiresAt)
+    - 404/410/DNS quebrado/Erro 172-097/página encerrada -> QUEBRADA_OU_ENCERRADA
     - 401/403/429/5xx/Cloudflare/Timeout -> NAO_VERIFICADO (nunca falso positivo)
-    - 200 -> valida Gupy __NEXT_DATA__, JSON-LD e texto real contra CLT/Efetivo, Híbrido/Presencial e > max_dias
     """
     if not url or not str(url).startswith("http"):
         return LiveCheckResult(str(url), "QUEBRADA_OU_ENCERRADA", "URL inválida")
 
     u_low = url.lower()
+
+    # InHire SPA (cobre /vagas/uuid e /subpagina/vagas/uuid)
+    if ".inhire.app/" in u_low and "/vagas/" in u_low:
+        res_ih = _inspecionar_inhire_api(url, max_dias=max_dias, timeout=timeout)
+        if res_ih:
+            return res_ih
     try:
         resp = requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=True)
         code = resp.status_code

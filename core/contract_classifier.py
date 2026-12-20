@@ -67,7 +67,7 @@ RE_TITULO_RUIDO = re.compile(
 # 3. Sinais de vagas encerradas / proibidas / banco de talentos
 RE_ENCERRADA_OU_PROIBIDA = re.compile(
     r"("
-    r"banco\s+de\s+talentos|talent\s+pool|"
+    r"banco\s+de\s+talentos|pool\s+de\s+talentos|talent\s+pool|vaga\s+perene|"
     r"exclusiv[oa]\s+(?:para\s+)?pcd|vaga\s+afirmativa\s+(?:para\s+)?pcd|extensiva\s+para\s+pessoas\s+com\s+defici[eê]ncia|"
     r"candidaturas?\s+encerradas?|inscri[cç][oõ]es\s+encerradas?|vaga\s+encerrada|"
     r"vaga\s+pausada|vaga\s+congelada|vaga\s+cancelada|vaga\s+expirada|"
@@ -76,13 +76,18 @@ RE_ENCERRADA_OU_PROIBIDA = re.compile(
     re.IGNORECASE,
 )
 
-# 4. Sinais de exterior (EUA/Europa/etc.)
+# 4. Sinais de exterior (EUA/Europa/LATAM fora do Brasil) e empresas bloqueadas
+RE_EMPRESA_PROIBIDA = re.compile(
+    r"\b(bairesdev)\b|applicants\.bairesdev\.com",
+    re.IGNORECASE,
+)
+
 RE_EXTERIOR = re.compile(
     r"\b("
     r"united\s+states|u\.s\.a\.|u\.s\.|\busa\b|\beua\b|"
     r"new\s+york|california|texas|florida|chicago|seattle|san\s+francisco|austin|"
     r"canada|united\s+kingdom|\buk\b|london|germany|berlin|france|paris|spain|madrid|portugal|lisbon|"
-    r"india|bangalore|mexico|argentina|colombia|chile|peru"
+    r"india|bangalore|mexico|argentina|colombia|chile|peru|t-mobile"
     r")\b",
     re.IGNORECASE,
 )
@@ -178,17 +183,15 @@ def detectar_modalidade(
     descricao: str = "",
     portal: str = "",
 ) -> str:
-    if portal in PORTAIS_FREELANCER:
-        return "Remoto"
-
-    # ZERO TOLERÂNCIA: checa Híbrido ou Presencial em TODO o texto (mesmo em Remotar/Sólides/VagasPJ!)
+    # ZERO TOLERÂNCIA: checa Híbrido ou Presencial em TODO o texto ANTES de qualquer atalho de portal
+    # (inclusive em 99Freelas e Workana, pois há projetos presenciais lá!)
     tudo_curto = f"{badge_modalidade} {localizacao} {titulo} {(descricao or '')[:3000]}".strip()
     if RE_HIBRIDO.search(tudo_curto):
         return "Híbrido"
     if RE_PRESENCIAL.search(tudo_curto):
         return "Presencial"
 
-    if portal == "Remotar":
+    if portal in PORTAIS_FREELANCER or portal == "Remotar":
         return "Remoto"
 
     if RE_REMOTO.search(tudo_curto):
@@ -204,13 +207,16 @@ def classificar_vaga(
     badge_contrato: str = "",
     badge_modalidade: str = "",
     exigir_remoto: bool = True,
+    empresa: str = "",
+    url: str = "",
 ) -> ClassificacaoVaga:
     """
     Executa todo o pipeline de classificação:
+    0. Bloqueia empresas na blacklist (ex.: BairesDev)
     1. Checa sinais de vaga encerrada/banco de talentos
     2. Checa relevância de área + bloqueia ruído
     3. Checa nacionalidade (Brasil apenas)
-    4. Checa modalidade (Remoto / Híbrido / Presencial)
+    4. Checa modalidade (apenas 100% Remoto)
     5. Classifica regime de contratação (rejeita CLT Puro!)
     6. Calcula categoria técnica e score_aderencia (0..100)
     """
@@ -219,11 +225,18 @@ def classificar_vaga(
     localizacao = (localizacao or "").strip()
     badge_contrato = (badge_contrato or "").strip()
     badge_modalidade = (badge_modalidade or "").strip()
+    empresa = (empresa or "").strip()
+    url = (url or "").strip()
 
     texto_completo = f"{badge_contrato} {titulo} {descricao}"
 
-    # 1. Encerrada / Banco de Talentos / Exclusiva PCD (ou PCD no título)
-    if RE_ENCERRADA_OU_PROIBIDA.search(f"{titulo} {descricao[:1500]}") or re.search(
+    # 0. Empresas explicitamente bloqueadas pelo usuário
+    if RE_EMPRESA_PROIBIDA.search(f"{empresa} {url} {titulo}"):
+        return ClassificacaoVaga(False, "RUIDO_AREA", "Indefinido", "Não informado", "Sistemas / TI", 0)
+
+    # 1. Encerrada / Banco de Talentos / Pool de Talentos / Exclusiva PCD (checa também slug da URL!)
+    url_slug = url.replace("-", " ").replace("/", " ")
+    if RE_ENCERRADA_OU_PROIBIDA.search(f"{titulo} {url_slug} {descricao[:1500]}") or re.search(
         r"\b(pcd|afirmativa)\b", titulo, re.IGNORECASE
     ):
         return ClassificacaoVaga(False, "ENCERRADA", "Indefinido", "Não informado", "Sistemas / TI", 0)
@@ -246,12 +259,12 @@ def classificar_vaga(
             return ClassificacaoVaga(False, "RUIDO_AREA", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
     # 3. Nacionalidade (apenas Brasil, exceto quando o módulo opcional Internacional estiver habilitado)
-    loc_check = f"{localizacao} {titulo}"
-    if portal != "Internacional (EN)" and RE_EXTERIOR.search(loc_check) and not RE_BRASIL.search(loc_check):
+    loc_check = f"{localizacao} {titulo} {url.replace('-', ' ')}"
+    if portal != "Internacional (EN)" and RE_EXTERIOR.search(loc_check) and not RE_BRASIL.search(f"{localizacao} {titulo}"):
         return ClassificacaoVaga(False, "EXTERIOR", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
-    # 4. Modalidade — APENAS 100% REMOTO (bloqueia Híbrido, Presencial e Não informado)
-    modalidade = detectar_modalidade(badge_modalidade, localizacao, titulo, descricao, portal)
+    # 4. Modalidade — APENAS 100% REMOTO (bloqueia Híbrido, Presencial e Não informado — checa também slug da URL!)
+    modalidade = detectar_modalidade(badge_modalidade, f"{localizacao} {url_slug}", titulo, descricao, portal)
     if exigir_remoto and modalidade != "Remoto":
         return ClassificacaoVaga(False, "MODALIDADE", "Indefinido", modalidade, "Sistemas / TI", 0)
 

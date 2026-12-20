@@ -282,20 +282,24 @@ class JobDatabase:
             badge_contrato=dados_vaga.get("Badge_Contrato", ""),
             badge_modalidade=dados_vaga.get("Badge_Modalidade", ""),
             exigir_remoto=exigir_remoto,
+            empresa=empresa,
+            url=id_vaga,
         )
 
         if not cls.aprovada:
             return cls.motivo_rejeicao or "RUIDO_AREA", None
 
-        # 2b. Se a URL de destino for Gupy (mesmo vinda via Remotar/Consultorias) e o regime não estiver
-        # confirmado como PJ/Temp/Freela, valida na página real da Gupy antes de salvar (bloqueia Efetivo/Híbrido/404/>45d!)
+        # 2b. Se a URL de destino for Gupy ou InHire (mesmo via Remotar/Consultorias) e o regime não estiver
+        # confirmado, valida na API/página real antes de salvar (bloqueia Efetivo/CLT/Híbrido/404/>45d/Exterior!)
         tipo_final = cls.tipo_contrato
-        if "gupy.io" in id_vaga.lower() and tipo_final == "Indefinido":
+        if ("gupy.io" in id_vaga.lower() or (".inhire.app/" in id_vaga.lower() and "/vagas/" in id_vaga.lower())) and tipo_final == "Indefinido":
             live = verificar_url_ao_vivo(id_vaga, max_dias=MAX_DIAS_VAGA, timeout=10)
             if live.estado == "CLT_EFETIVO":
                 return "CLT_PURO", None
             if live.estado == "HIBRIDO_PRESENCIAL":
                 return "MODALIDADE", None
+            if live.estado == "EXTERIOR":
+                return "EXTERIOR", None
             if live.estado == "ANTIGA":
                 return "ANTIGA", None
             if live.estado == "QUEBRADA_OU_ENCERRADA":
@@ -422,14 +426,14 @@ class JobDatabase:
         try:
             cursor = self.conn.cursor()
             cursor.execute(
-                "SELECT ID_Vaga, Titulo, Descricao, Localizacao, Portal, Tipo_Contrato, Data_Publicacao "
+                "SELECT ID_Vaga, Titulo, Empresa, Descricao, Localizacao, Portal, Tipo_Contrato, Data_Publicacao "
                 "FROM vagas WHERE Status IN ('Coletada', 'Aberta', 'Analisada')"
             )
             vagas = [dict(r) for r in cursor.fetchall()]
             if not vagas:
                 return stats
 
-            # Passo 1: Filtro offline rápido (data > 45 dias, Híbrido/Presencial/Não informado, CLT puro)
+            # Passo 1: Filtro offline rápido (BairesDev, data > 45 dias, Híbrido/Presencial/Não informado, CLT puro)
             candidatas_live = []
             for v in vagas:
                 url = v["ID_Vaga"]
@@ -446,6 +450,8 @@ class JobDatabase:
                     portal=v.get("Portal") or identificar_portal_por_url(url),
                     badge_contrato=v.get("Tipo_Contrato") if v.get("Tipo_Contrato") != "Indefinido" else "",
                     exigir_remoto=True,
+                    empresa=v.get("Empresa") or "",
+                    url=url,
                 )
                 if not cls.aprovada:
                     cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
@@ -488,6 +494,9 @@ class JobDatabase:
                 elif res.estado == "HIBRIDO_PRESENCIAL":
                     cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
                     stats["removidas_modalidade"] += 1
+                elif res.estado == "EXTERIOR":
+                    cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
+                    stats["removidas_quebradas"] += 1
                 elif res.estado == "ANTIGA":
                     cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
                     stats["removidas_antigas"] += 1

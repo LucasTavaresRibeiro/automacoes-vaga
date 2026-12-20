@@ -36,8 +36,9 @@ class APInfoScraper(BaseScraper):
                     continue
                 vistos.add(cod)
 
+                # Usa list4.cfm?codvaga=XXXX (abre a vaga direto sem o Erro 172-097 de sessão expirada do enviecv.cfm!)
                 url_limpa = (
-                    f"https://www.apinfo.com/apinfo/inc/enviecv.cfm?codvaga={cod}"
+                    f"https://www.apinfo.com/apinfo/inc/list4.cfm?codvaga={cod}"
                     if m_cod
                     else href
                 )
