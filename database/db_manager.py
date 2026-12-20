@@ -1,11 +1,73 @@
+import json
 import logging
 import sqlite3
-import re
 import requests
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Tuple, Optional
 from datetime import datetime
 
+from core.deduplicator import normalizar_url, gerar_chave_dedup
+from core.contract_classifier import classificar_vaga
+
 logger = logging.getLogger(__name__)
+
+
+def identificar_portal_por_url(url: str) -> str:
+    u = str(url or "").lower()
+    if "gupy.io" in u:
+        return "Gupy"
+    if "vagaspj.com.br" in u or "adzuna.com.br" in u:
+        return "VagasPJ"
+    if "vagas.com.br" in u:
+        return "Vagas.com"
+    if "solides" in u:
+        return "Sólides"
+    if "infojobs.com.br" in u:
+        return "InfoJobs"
+    if "programathor.com.br" in u:
+        return "ProgramaThor"
+    if "linkedin.com" in u:
+        return "LinkedIn"
+    if "apinfo.com" in u:
+        return "APInfo"
+    if "nerdin.com.br" in u:
+        return "Nerdin"
+    if "geekhunter.com" in u:
+        return "GeekHunter"
+    if "remotar.com.br" in u:
+        return "Remotar"
+    if "trampos.co" in u:
+        return "Trampos.co"
+    if "catho.com.br" in u:
+        return "Catho"
+    if "indeed.com" in u:
+        return "Indeed"
+    if "jooble.org" in u:
+        return "Jooble"
+    if "talent.com" in u:
+        return "Talent.com"
+    if "empregos.com.br" in u:
+        return "Empregos.com.br"
+    if "99freelas.com.br" in u:
+        return "99Freelas"
+    if "workana.com" in u:
+        return "Workana"
+    if "guiadeti.com.br" in u:
+        return "Guia de TI"
+    if "github.com/" in u and "/issues/" in u:
+        return "GitHub Vagas"
+    if "bebee.com" in u:
+        return "beBee"
+    if any(c in u for c in ["pasqualisolution.com.br", "randstad.com.br", "roberthalf.com", "foursys.com.br"]):
+        return "Consultorias TI"
+    if any(g in u for g in ["remoteok.com", "remotive.com", "himalayas.app", "weworkremotely.com"]):
+        return "Internacional (EN)"
+    if any(ats in u for ats in [
+        "greenhouse.io", "lever.co", "workable.com", "inhire.app", "quickin.io",
+        "pandape.", "reachr.com.br", "recrutei.com.br", "abler.com.br", "jobconvo.com", "mindsight.com.br"
+    ]):
+        return "ATS Públicos"
+    return "Outro"
+
 
 class JobDatabase:
     def __init__(self, db_path: str = "banco_vagas.db") -> None:
@@ -18,13 +80,16 @@ class JobDatabase:
         try:
             self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self.conn.row_factory = sqlite3.Row
-            logger.info("✅ Conectado ao banco SQLite local com sucesso!")
+            logger.info("Conectado ao banco SQLite local com sucesso.")
         except Exception as e:
-            logger.error("❌ Erro ao conectar no SQLite: %s", e)
+            logger.error("Erro ao conectar no SQLite: %s", e)
             raise
 
     def inicializar_banco(self) -> None:
-        """Cria a tabela se não existir."""
+        """
+        Cria tabelas se não existirem e aplica migrações não-destrutivas de colunas.
+        PRESERVA 100% dos registros históricos (Candidatado, Descartada, Encerrada).
+        """
         try:
             cursor = self.conn.cursor()
             cursor.execute('''
@@ -40,193 +105,299 @@ class JobDatabase:
                     Status TEXT
                 )
             ''')
+
+            # Migração não-destrutiva de novas colunas
+            cursor.execute("PRAGMA table_info(vagas)")
+            colunas_existentes = {row["name"] for row in cursor.fetchall()}
+
+            novas_colunas = {
+                "Portal": "TEXT",
+                "Tipo_Contrato": "TEXT",
+                "Modalidade": "TEXT",
+                "Categoria": "TEXT",
+                "Score_Aderencia": "INTEGER",
+                "URL_Normalizada": "TEXT",
+                "Chave_Dedup": "TEXT",
+                "Outras_Fontes": "TEXT",
+                "Data_Publicacao": "TEXT",
+            }
+            for col, tipo in novas_colunas.items():
+                if col not in colunas_existentes:
+                    cursor.execute(f"ALTER TABLE vagas ADD COLUMN {col} {tipo}")
+
+            # Índices para deduplicação instantânea
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_vagas_url_norm ON vagas(URL_Normalizada)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_vagas_chave_dedup ON vagas(Chave_Dedup)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_vagas_status ON vagas(Status)")
+
+            # Tabela de relatório da última coleta (sincroniza junto com banco_vagas.db)
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS relatorio_coleta (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    Data_Execucao TEXT,
+                    Resumo_JSON TEXT
+                )
+            ''')
+
             self.conn.commit()
-            logger.info("✔️ Estrutura do banco de dados verificada/criada.")
+            self._backfill_chaves_historico()
+            logger.info("Estrutura do banco de dados verificada/migrada sem perdas.")
         except Exception as e:
             logger.error("Erro ao inicializar o banco: %s", e)
             raise
 
-    def validar_vaga(self, vaga: dict) -> bool:
-        titulo = (vaga.get("Titulo") or "").lower()
-        descricao = (vaga.get("Descricao") or "").lower()
-        localizacao = (vaga.get("Localizacao") or "").lower()
-        url = (vaga.get("ID_Vaga") or "").lower()
-        texto_total = f"{titulo} {descricao} {localizacao}"
-        
-        # 1. WHITELIST ESTRITA DE CARGOS DE TI / SUSTENTAÇÃO / SUPORTE / RPA
-        termos_alvo = [
-            r"\bsustenta[çc][ãa]o\b",
-            r"\bsuporte\b",
-            r"\bhelp\s*desk\b",
-            r"\bservice\s*desk\b",
-            r"\binfraestrutura\b",
-            r"\brpa\b",
-            r"\buipath\b",
-            r"\blow[\s-]*code\b",
-            r"\bsistemas?\b",
-            r"\bti\b",
-            r"\bnoc\b",
-            r"\bcloud\b",
-            r"\bdevops\b",
-            r"\bsre\b",
-            r"\bredes\b"
-        ]
-        
-        padrao_alvo = re.compile('|'.join(termos_alvo), re.IGNORECASE)
-        if not padrao_alvo.search(titulo):
-            return False
-
-        # 2. BLACKLIST DE TÍTULOS FORA DO ESCOPO (RH, Jurídico, Vendas, Financeiro, Saúde, Indústria, Python/Dados/Fullstack)
-        titulos_proibidos = [
-            r"\brh\b", r"recursos humanos", r"business partner", r"departamento pessoal", r"folha de pagamento",
-            r"jur[íi]dico", r"advogad[oa]", r"contratos", r"licitac[õo]es", r"licitaç[õo]es",
-            r"controladoria", r"cont[áa]bil", r"fiscal", r"tribut[áa]ri[oa]", r"finan[çc]as", r"financeir[oa]",
-            r"vendas", r"vendedor", r"comercial", r"compras", r"marketing", r"growth",
-            r"servi[çc]os compartilhados", r"processos administrativos", r"gerente de relacionamento",
-            r"assessor de neg[óo]cios", r"gerente industrial", r"auditoria",
-            r"suporte administrativo", r"mec[âa]nico", r"enfermagem", r"paciente", r"hospital",
-            r"telemetria", r"automac[aã]o de testes", r"automaç[aã]o de testes", r"qualidade de software",
-            r"\bdados\b", r"\bdata\b", r"analytics", r"\bpython\b", r"full\s*stack", r"fullstack",
-            r"front[\s-]*end", r"back[\s-]*end", r"\bjava\b", r"\breact\b", r"\bnode\b",
-            r"consultor\s*sap", r"\bsap\b"
-        ]
-        padrao_titulo_proibido = re.compile('|'.join(titulos_proibidos), re.IGNORECASE)
-        if padrao_titulo_proibido.search(titulo):
-            return False
-
-        # 3. FILTRO DE NACIONALIDADE (APENAS BRASIL - BLOQUEIA EUA / EXTERIOR)
-        termos_exterior = [
-            r"\bunited states\b", r"\busa\b", r"\beua\b", r"\bu\.s\.\b", r"\bu\.s\.a\.\b",
-            r"\bnew york\b", r"\bcalifornia\b", r"\btexas\b", r"\bflorida\b", r"\bchicago\b",
-            r"\bcanada\b", r"\bunited kingdom\b", r"\beurope\b", r"\bindia\b", r"\bmexico\b",
-            r"\bargentina\b", r"\bcolombia\b", r"\bchile\b", r"\bportugal\b", r"\bspain\b"
-        ]
-        if re.search('|'.join(termos_exterior), texto_total, re.IGNORECASE):
-            return False
-
-        # 4. OBRIGATORIEDADE DE REMOTO / HOME OFFICE
-        sinais_remoto = [
-            r"\bremot[oa]\b", r"home\s*office", r"home-office", r"teletrabalho", r"trabalho\s*remoto"
-        ]
-        if not re.search('|'.join(sinais_remoto), texto_total, re.IGNORECASE):
-            return False
-
-        # 5. OBRIGATORIEDADE DE PJ / COOPERADO E BLOQUEIO DE CLT-EFETIVO
-        sinais_pj = [
-            r"\bpj\b", r"pessoa\s*jur[íi]dica", r"\bcnpj\b", r"\bcooperad[oa]\b", r"\bfreelancer\b"
-        ]
-        tem_pj = bool(re.search('|'.join(sinais_pj), texto_total, re.IGNORECASE)) or ("vagaspj.com.br" in url)
-
-        sinais_clt_efetivo = [
-            r"\bclt\b", r"\bc\.l\.t", r"\befetivo\b", r"carteira\s*assinada", r"regime\s*clt"
-        ]
-        tem_clt_efetivo = bool(re.search('|'.join(sinais_clt_efetivo), texto_total, re.IGNORECASE))
-
-        # Se menciona CLT/Efetivo e NÃO menciona PJ/Cooperado, bloqueia imediatamente
-        if tem_clt_efetivo and not tem_pj:
-            return False
-
-        # Conforme acordado: foco exclusivo em vagas PJ / Pessoa Jurídica / Cooperado
-        if not tem_pj:
-            return False
-            
-        # 6. BLACKLIST DE MODALIDADE PRESENCIAL/HÍBRIDA E VAGAS ENCERRADAS
-        termos_encerrados_e_proibidos = [
-            "presencial", "híbrido", "hibrido", "banco de talentos", "exclusivo pcd", 
-            "exclusiva para pcd", "extensiva para pessoas com deficiência",
-            "encerrada", "encerrado", "candidaturas encerradas", "inscrições encerradas", 
-            "inscricoes encerradas", "vaga pausada", "vaga congelada", "vaga cancelada",
-            "processo seletivo encerrado", "não aceita mais candidaturas", "expirada", "expirado"
-        ]
-        for proibido in termos_encerrados_e_proibidos:
-            if proibido in descricao or proibido in titulo:
-                return False
-                
-        return True
-
-    def limpar_vagas_invalidas(self) -> int:
+    def _backfill_chaves_historico(self) -> None:
         """
-        Revalida todas as vagas existentes no banco (preservando 'Candidatado' e 'Descartada')
-        usando as regras atuais de validar_vaga() e remove qualquer lixo.
+        Preenche URL_Normalizada, Chave_Dedup e Portal nos registros existentes
+        (sem alterar Status nem deletar NENHUM registro histórico).
         """
-        try:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT ID_Vaga, Titulo, Empresa, Portal, URL_Normalizada, Chave_Dedup "
+            "FROM vagas WHERE URL_Normalizada IS NULL OR URL_Normalizada = '' OR Portal IS NULL OR Portal = ''"
+        )
+        linhas = cursor.fetchall()
+        if not linhas:
+            return
+        for row in linhas:
+            url_norm = normalizar_url(row["ID_Vaga"])
+            chave = gerar_chave_dedup(row["Titulo"] or "", row["Empresa"] or "")
+            portal = row["Portal"] or identificar_portal_por_url(row["ID_Vaga"])
+            cursor.execute(
+                "UPDATE vagas SET URL_Normalizada = ?, Chave_Dedup = ?, Portal = ? WHERE ID_Vaga = ?",
+                (url_norm, chave, portal, row["ID_Vaga"]),
+            )
+        self.conn.commit()
+
+    def buscar_duplicata(self, id_vaga: str, titulo: str = "", empresa: str = "") -> Optional[Dict[str, Any]]:
+        """
+        Verifica duplicidade em TODAS as abas (Aberta, Coletada, Analisada, Candidatado, Descartada, Encerrada)
+        por:
+          1. ID_Vaga exato
+          2. URL_Normalizada (sem UTMs/params de tracking)
+          3. Chave_Dedup (título normalizado + empresa normalizada)
+        """
+        cursor = self.conn.cursor()
+        url_norm = normalizar_url(id_vaga)
+
+        cursor.execute(
+            "SELECT ID_Vaga, Status, Portal, Outras_Fontes FROM vagas WHERE ID_Vaga = ? OR URL_Normalizada = ? LIMIT 1",
+            (id_vaga, url_norm),
+        )
+        row = cursor.fetchone()
+        if row:
+            return dict(row)
+
+        chave = gerar_chave_dedup(titulo, empresa)
+        if chave:
+            cursor.execute(
+                "SELECT ID_Vaga, Status, Portal, Outras_Fontes FROM vagas WHERE Chave_Dedup = ? LIMIT 1",
+                (chave,),
+            )
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+
+        return None
+
+    def _registrar_outra_fonte(self, id_existente: str, portal_novo: str, portal_atual: str, outras_atuais: str) -> None:
+        if not portal_novo or portal_novo == portal_atual:
+            return
+        existentes = [p.strip() for p in (outras_atuais or "").split(",") if p.strip()]
+        if portal_novo not in existentes:
+            existentes.append(portal_novo)
             cursor = self.conn.cursor()
-            cursor.execute("SELECT ID_Vaga, Titulo, Descricao, Localizacao, Status FROM vagas WHERE Status NOT IN ('Candidatado', 'Descartada')")
-            vagas = cursor.fetchall()
-            removidas = 0
-            for v in vagas:
-                if not self.validar_vaga({
-                    "ID_Vaga": v["ID_Vaga"],
-                    "Titulo": v["Titulo"],
-                    "Descricao": v["Descricao"],
-                    "Localizacao": v["Localizacao"]
-                }):
-                    cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (v["ID_Vaga"],))
-                    removidas += 1
+            cursor.execute(
+                "UPDATE vagas SET Outras_Fontes = ? WHERE ID_Vaga = ?",
+                (", ".join(existentes), id_existente),
+            )
             self.conn.commit()
-            return removidas
-        except Exception as e:
-            logger.error("Erro ao limpar vagas invalidas: %s", e)
-            return 0
+
+    def validar_vaga(self, vaga: dict) -> bool:
+        """Mantido por retrocompatibilidade; delega para o novo classificador central."""
+        portal = vaga.get("Portal") or identificar_portal_por_url(vaga.get("ID_Vaga", ""))
+        res = classificar_vaga(
+            titulo=vaga.get("Titulo", ""),
+            descricao=vaga.get("Descricao", ""),
+            localizacao=vaga.get("Localizacao", ""),
+            portal=portal,
+            badge_contrato=vaga.get("Badge_Contrato", ""),
+            badge_modalidade=vaga.get("Badge_Modalidade", ""),
+            exigir_remoto=True,
+        )
+        return res.aprovada
 
     def vaga_existe(self, id_vaga: str) -> bool:
-        """Verifica se o ID_Vaga já está no banco de dados."""
-        try:
-            cursor = self.conn.cursor()
-            cursor.execute("SELECT 1 FROM vagas WHERE ID_Vaga = ?", (id_vaga,))
-            return cursor.fetchone() is not None
-        except Exception as e:
-            logger.error("Erro ao verificar duplicidade: %s", e)
-            return False
+        return self.buscar_duplicata(id_vaga) is not None
 
-    def salvar_vaga(self, dados_vaga: Dict[str, Any]) -> bool:
-        """Salva uma nova vaga no banco de dados se não for duplicada e passar pelo validador estrito."""
-        id_vaga = dados_vaga.get("ID_Vaga")
-        
+    def salvar_vaga_classificada(
+        self,
+        dados_vaga: Dict[str, Any],
+        exigir_remoto: bool = True,
+    ) -> Tuple[str, Optional[Dict[str, Any]]]:
+        """
+        Pipeline completo de ingestão de uma vaga:
+        1. Checa duplicidade contra TODO o banco (incluindo Candidatado, Descartada, Encerrada).
+        2. Classifica regime (descarta CLT Puro), área (anti-ruído), modalidade e calcula score.
+        3. Salva no SQLite com metadados completos.
+
+        Retorna (resultado, detalhes):
+          resultado in {"SALVA", "DUPLICADA", "CLT_PURO", "RUIDO_AREA", "MODALIDADE", "EXTERIOR", "ENCERRADA", "ERRO"}
+        """
+        id_vaga = str(dados_vaga.get("ID_Vaga") or "").strip()
         if not id_vaga:
-            logger.error("❌ Erro: A vaga não possui um ID válido.")
-            return False
+            return "ERRO", None
 
-        if self.vaga_existe(str(id_vaga)) or not self.validar_vaga(dados_vaga):
-            return False
-            
+        titulo = (dados_vaga.get("Titulo") or "").strip()
+        empresa = (dados_vaga.get("Empresa") or "Não identificada").strip()
+        portal = dados_vaga.get("Portal") or identificar_portal_por_url(id_vaga)
+
+        # 1. Deduplicação contra todo o histórico (protege 100% os 95 registros marcados)
+        dup = self.buscar_duplicata(id_vaga, titulo, empresa)
+        if dup:
+            # Se a vaga duplicada está ativa na fila, anota que também apareceu neste portal
+            if dup.get("Status") in ("Aberta", "Coletada", "Analisada"):
+                self._registrar_outra_fonte(
+                    dup["ID_Vaga"], portal, dup.get("Portal") or "", dup.get("Outras_Fontes") or ""
+                )
+            return "DUPLICADA", None
+
+        # 2. Classificador rigoroso PJ/Não-CLT + Anti-ruído + Score
+        cls = classificar_vaga(
+            titulo=titulo,
+            descricao=dados_vaga.get("Descricao", ""),
+            localizacao=dados_vaga.get("Localizacao", ""),
+            portal=portal,
+            badge_contrato=dados_vaga.get("Badge_Contrato", ""),
+            badge_modalidade=dados_vaga.get("Badge_Modalidade", ""),
+            exigir_remoto=exigir_remoto,
+        )
+
+        if not cls.aprovada:
+            return cls.motivo_rejeicao or "RUIDO_AREA", None
+
+        # 3. Inserção segura
+        url_norm = normalizar_url(id_vaga)
+        chave_dedup = gerar_chave_dedup(titulo, empresa)
+        data_pub = dados_vaga.get("Data_Publicacao") or ""
+
         try:
             cursor = self.conn.cursor()
             cursor.execute('''
-                INSERT INTO vagas (ID_Vaga, Titulo, Empresa, Localizacao, Descricao, Data_Coleta, Score_IA, Analise_IA, Status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO vagas (
+                    ID_Vaga, Titulo, Empresa, Localizacao, Descricao, Data_Coleta,
+                    Score_IA, Analise_IA, Status,
+                    Portal, Tipo_Contrato, Modalidade, Categoria,
+                    Score_Aderencia, URL_Normalizada, Chave_Dedup, Outras_Fontes, Data_Publicacao
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
-                str(id_vaga),
-                dados_vaga.get("Titulo", ""),
-                dados_vaga.get("Empresa", ""),
-                dados_vaga.get("Localizacao", ""),
+                id_vaga,
+                titulo,
+                empresa,
+                dados_vaga.get("Localizacao", cls.modalidade),
                 dados_vaga.get("Descricao", ""),
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 None,
                 None,
-                "Aberta"
+                "Aberta",
+                portal,
+                cls.tipo_contrato,
+                cls.modalidade,
+                cls.categoria,
+                cls.score_aderencia,
+                url_norm,
+                chave_dedup,
+                "",
+                data_pub,
             ))
             self.conn.commit()
-            logger.info("✅ Nova vaga salva: %s na %s", dados_vaga.get('Titulo'), dados_vaga.get('Empresa'))
-            return True
+            return "SALVA", {
+                "tipo_contrato": cls.tipo_contrato,
+                "modalidade": cls.modalidade,
+                "categoria": cls.categoria,
+                "score": cls.score_aderencia,
+            }
+        except sqlite3.IntegrityError:
+            return "DUPLICADA", None
         except Exception as e:
-            logger.error("❌ Erro ao salvar a vaga: %s", e)
-            return False
+            logger.error("Erro ao salvar a vaga %s: %s", id_vaga, e)
+            return "ERRO", None
 
-    def verificar_vaga_ativa_url(self, url: str) -> Tuple[bool, str]:
+    def salvar_vaga(self, dados_vaga: Dict[str, Any]) -> bool:
+        """Compatibilidade com código legado."""
+        res, _ = self.salvar_vaga_classificada(dados_vaga)
+        return res == "SALVA"
+
+    def limpar_vagas_invalidas(self) -> int:
         """
-        Faz uma checagem HTTP na URL da vaga para identificar se foi encerrada, pausada ou removida.
-        Retorna (ativa: bool, motivo: str).
+        Proteção de histórico: NUNCA remove vagas de Candidatado, Descartada ou Encerrada.
+        Mantida como no-op seguro na inicialização do app para não causar surpresas.
+        """
+        return 0
+
+    def salvar_relatorio_coleta(self, relatorio: Dict[str, Any]) -> None:
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "INSERT INTO relatorio_coleta (Data_Execucao, Resumo_JSON) VALUES (?, ?)",
+                (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), json.dumps(relatorio, ensure_ascii=False)),
+            )
+            # Mantém apenas os últimos 10 relatórios para o banco ficar leve
+            cursor.execute(
+                "DELETE FROM relatorio_coleta WHERE id NOT IN (SELECT id FROM relatorio_coleta ORDER BY id DESC LIMIT 10)"
+            )
+            self.conn.commit()
+        except Exception as e:
+            logger.error("Erro ao salvar relatório de coleta: %s", e)
+
+    def obter_ultimo_relatorio(self) -> Optional[Dict[str, Any]]:
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT Data_Execucao, Resumo_JSON FROM relatorio_coleta ORDER BY id DESC LIMIT 1")
+            row = cursor.fetchone()
+            if not row:
+                return None
+            dados = json.loads(row["Resumo_JSON"])
+            dados["data_execucao"] = row["Data_Execucao"]
+            return dados
+        except Exception:
+            return None
+
+    def verificar_vaga_ativa_url(self, url: str) -> Tuple[str, str]:
+        """
+        Faz checagem HTTP segura na URL da vaga.
+        REGRA DE SEGURANÇA: Erros temporários de rede / anti-bot (403, 429, 5xx, timeout)
+        NUNCA classificam a vaga como encerrada — retornam ("NAO_VERIFICADO", motivo).
+
+        Retorna (estado, motivo):
+          estado in {"ATIVA", "ENCERRADA", "NAO_VERIFICADO"}
         """
         headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "Accept-Language": "pt-BR,pt;q=0.9",
         }
         try:
-            resp = requests.get(url, headers=headers, timeout=10, allow_redirects=True)
-            if resp.status_code in [404, 410]:
-                return False, f"Página removida (HTTP {resp.status_code})"
-                
+            resp = requests.get(url, headers=headers, timeout=12, allow_redirects=True)
+            status = resp.status_code
+
+            # Bloqueios temporários / rate limit / erro de servidor -> NÃO marcar encerrada!
+            if status in (401, 403, 429) or status >= 500:
+                return "NAO_VERIFICADO", f"Bloqueio/erro temporário (HTTP {status})"
+
+            # Somente 404 / 410 confirmam remoção definitiva
+            if status in (404, 410):
+                return "ENCERRADA", f"Página removida (HTTP {status})"
+
+            if status != 200:
+                return "NAO_VERIFICADO", f"Status HTTP {status}"
+
             texto = resp.text.lower()
+
+            # Evita falso positivo em páginas de desafio Cloudflare/Captcha
+            if "just a moment..." in texto or "cf-browser-verification" in texto or "captcha" in texto[:3000]:
+                return "NAO_VERIFICADO", "Página protegida por anti-bot/challenge"
+
             sinais_encerramento = [
                 "candidaturas encerradas",
                 "inscrições encerradas",
@@ -234,75 +405,83 @@ class JobDatabase:
                 "vaga encerrada",
                 "vaga pausada",
                 "vaga inativa",
+                "vaga expirada",
+                "vaga finalizada",
                 "não está mais disponível",
                 "nao esta mais disponivel",
                 "não aceita mais candidaturas",
+                "no longer accepting applications",
+                "this job is no longer available",
                 "processo seletivo encerrado",
                 "esta vaga já foi preenchida",
-                "ops! vaga não encontrada"
+                "ops! vaga não encontrada",
+                "vaga não encontrada",
+                "oportunidade encerrada",
+                "projeto finalizado",
+                "projeto cancelado",
+                "este projeto foi encerrado",
             ]
             for sinal in sinais_encerramento:
                 if sinal in texto:
-                    return False, f"Detectado: '{sinal}'"
-                    
-            return True, "Ativa"
-        except Exception as e:
-            return True, f"Indeterminado ({e})"
+                    return "ENCERRADA", f"Detectado: '{sinal}'"
 
-    def auditar_vagas_encerradas(self) -> int:
+            return "ATIVA", "Ativa"
+        except Exception as e:
+            return "NAO_VERIFICADO", f"Erro de rede/timeout ({type(e).__name__})"
+
+    def auditar_vagas_encerradas(self) -> Dict[str, int]:
         """
-        Varre todas as vagas com status 'Coletada' ou 'Aberta' no banco e marca como 'Encerrada'
-        aquelas cujo link já expirou ou exibe aviso de encerramento.
+        Varre apenas vagas ATIVAS na fila ('Coletada', 'Aberta', 'Analisada') e marca como 'Encerrada'
+        somente as confirmadas como encerradas/404. Ignora 403/429/5xx/timeout.
+        NUNCA altera vagas em 'Candidatado' ou 'Descartada'.
         """
+        stats = {"encerradas": 0, "ativas": 0, "nao_verificadas": 0}
         try:
             cursor = self.conn.cursor()
             cursor.execute("SELECT ID_Vaga, Titulo FROM vagas WHERE Status IN ('Coletada', 'Aberta', 'Analisada')")
             vagas = cursor.fetchall()
-            encerradas_count = 0
-            
+
             for vaga in vagas:
                 url = vaga["ID_Vaga"]
-                ativa, motivo = self.verificar_vaga_ativa_url(url)
-                if not ativa:
-                    cursor.execute("UPDATE vagas SET Status = 'Encerrada', Analise_IA = ? WHERE ID_Vaga = ?", (motivo, url))
-                    encerradas_count += 1
-                    logger.info("🚫 Vaga marcada como Encerrada (%s): %s", motivo, vaga["Titulo"])
-                    
+                estado, motivo = self.verificar_vaga_ativa_url(url)
+                if estado == "ENCERRADA":
+                    cursor.execute(
+                        "UPDATE vagas SET Status = 'Encerrada', Analise_IA = ? WHERE ID_Vaga = ?",
+                        (motivo, url),
+                    )
+                    stats["encerradas"] += 1
+                    logger.info("Vaga marcada como Encerrada (%s): %s", motivo, vaga["Titulo"])
+                elif estado == "ATIVA":
+                    stats["ativas"] += 1
+                else:
+                    stats["nao_verificadas"] += 1
+
             self.conn.commit()
-            return encerradas_count
+            return stats
         except Exception as e:
             logger.error("Erro ao auditar vagas encerradas: %s", e)
-            return 0
+            return stats
 
     def obter_vagas_sem_score(self) -> List[Dict[str, Any]]:
         try:
             cursor = self.conn.cursor()
             cursor.execute("SELECT * FROM vagas WHERE Score_IA IS NULL OR Score_IA = ''")
-            linhas = cursor.fetchall()
-            
-            vagas_pendentes = []
-            for linha in linhas:
-                vaga_dict = dict(linha)
-                vaga_dict['linha_planilha'] = vaga_dict['ID_Vaga']
-                vagas_pendentes.append(vaga_dict)
-                
-            return vagas_pendentes
+            return [dict(linha) for linha in cursor.fetchall()]
         except Exception as e:
-            logger.error("❌ Erro ao buscar vagas sem score: %s", e)
+            logger.error("Erro ao buscar vagas sem score: %s", e)
             return []
 
     def atualizar_score(self, id_vaga: str, score: int, justificativa: str) -> bool:
         try:
             cursor = self.conn.cursor()
-            cursor.execute('''
-                UPDATE vagas 
-                SET Score_IA = ?, Analise_IA = ?, Status = ?
-                WHERE ID_Vaga = ?
-            ''', (score, justificativa, "Analisada", id_vaga))
+            cursor.execute(
+                "UPDATE vagas SET Score_IA = ?, Analise_IA = ?, Status = ? WHERE ID_Vaga = ?",
+                (score, justificativa, "Analisada", id_vaga),
+            )
             self.conn.commit()
             return True
         except Exception as e:
-            logger.error("❌ Erro ao salvar o score para a vaga %s: %s", id_vaga, e)
+            logger.error("Erro ao salvar o score para a vaga %s: %s", id_vaga, e)
             return False
 
     def obter_todas_vagas(self) -> List[Dict[str, Any]]:
@@ -311,7 +490,7 @@ class JobDatabase:
             cursor.execute("SELECT * FROM vagas")
             return [dict(linha) for linha in cursor.fetchall()]
         except Exception as e:
-            logger.error("❌ Erro ao buscar todas as vagas: %s", e)
+            logger.error("Erro ao buscar todas as vagas: %s", e)
             return []
 
     def __del__(self):
