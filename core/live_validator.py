@@ -76,16 +76,35 @@ RE_HIBRIDO_PRESENCIAL_REAL = re.compile(
 )
 
 
+MESES_PT = {
+    "janeiro": 1, "jan": 1,
+    "fevereiro": 2, "fev": 2,
+    "marco": 3, "março": 3, "mar": 3,
+    "abril": 4, "abr": 4,
+    "maio": 5, "mai": 5,
+    "junho": 6, "jun": 6,
+    "julho": 7, "jul": 7,
+    "agosto": 8, "ago": 8,
+    "setembro": 9, "set": 9,
+    "outubro": 10, "out": 10,
+    "novembro": 11, "nov": 11,
+    "dezembro": 12, "dez": 12,
+}
+
+
 def parse_data_segura(data_str: Optional[str]) -> Optional[datetime]:
-    """Parseia qualquer data ISO/BR (com ou sem milissegundos/timezone) para UTC."""
+    """
+    Parseia qualquer data ISO, BR (DD/MM/YYYY), por extenso em PT-BR
+    ('23 de Março de 2026') ou relativa ('ontem', 'há 3 dias', 'há 4 meses', 'há 1 ano').
+    """
     if not data_str:
         return None
     raw = str(data_str).strip()
     if not raw:
         return None
 
-    # 1. Tenta extrair YYYY-MM-DD direto (cobre 100% dos ISO como 2026-04-09T15:53:03.265-03:00)
-    m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})", raw)
+    # 1. YYYY-MM-DD (ISO)
+    m_iso = re.search(r"(\d{4})-(\d{2})-(\d{2})", raw)
     if m_iso:
         try:
             y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
@@ -93,8 +112,8 @@ def parse_data_segura(data_str: Optional[str]) -> Optional[datetime]:
         except ValueError:
             pass
 
-    # 2. Tenta DD/MM/YYYY ou DD/MM/YY
-    m_br = re.match(r"^(\d{2})/(\d{2})/(\d{2,4})", raw)
+    # 2. DD/MM/YYYY ou DD/MM/YY
+    m_br = re.search(r"(\d{2})/(\d{2})/(\d{2,4})", raw)
     if m_br:
         try:
             d, mo, y = int(m_br.group(1)), int(m_br.group(2)), int(m_br.group(3))
@@ -103,6 +122,37 @@ def parse_data_segura(data_str: Optional[str]) -> Optional[datetime]:
             return datetime(y, mo, d, tzinfo=timezone.utc)
         except ValueError:
             pass
+
+    # 3. Data por extenso em PT-BR: "23 de Março de 2026" ou "Publicado em 23 de Março de 2026"
+    low = raw.lower()
+    m_ext = re.search(r"(\d{1,2})\s+de\s+([a-zç]+)\s+de\s+(\d{4})", low)
+    if m_ext:
+        mes = MESES_PT.get(m_ext.group(2))
+        if mes:
+            try:
+                return datetime(int(m_ext.group(3)), mes, int(m_ext.group(1)), tzinfo=timezone.utc)
+            except ValueError:
+                pass
+
+    # 4. Datas relativas em PT-BR ("hoje", "ontem", "há X minutos/horas/dias/semanas/meses/anos")
+    agora = datetime.now(timezone.utc)
+    if "hoje" in low or "agora" in low or re.search(r"h[aá]\s+\d+\s+(minuto|minutos|hora|horas)", low):
+        return agora
+    if "ontem" in low:
+        return agora - timedelta(days=1)
+    m_rel = re.search(r"h[aá]\s+(?:mais\s+de\s+)?(\d+|um|uma)\s+(dia|dias|semana|semanas|m[eê]s|meses|ano|anos)", low)
+    if m_rel:
+        qtd_raw = m_rel.group(1)
+        qtd = 1 if qtd_raw in ("um", "uma") else int(qtd_raw)
+        uni = m_rel.group(2)
+        if "dia" in uni:
+            return agora - timedelta(days=qtd)
+        if "semana" in uni:
+            return agora - timedelta(days=qtd * 7)
+        if "m" in uni:
+            return agora - timedelta(days=qtd * 30)
+        if "ano" in uni:
+            return agora - timedelta(days=qtd * 365)
 
     return None
 
@@ -371,9 +421,31 @@ def verificar_url_ao_vivo(url: str, max_dias: int = MAX_DIAS_VAGA, timeout: int 
         if m_enc:
             return LiveCheckResult(url, "QUEBRADA_OU_ENCERRADA", f"Texto: '{m_enc.group(0)}'")
 
-        # 2. Data via JSON-LD (> max_dias)
+        # 2. Data via JSON-LD ou texto "Publicado em DD de Mês de AAAA" / "há X meses" (> max_dias)
         if dp_ld and not data_dentro_da_janela(dp_ld, max_dias):
             return LiveCheckResult(url, "ANTIGA", f"JSON-LD datePosted={dp_ld[:10]} (> {max_dias} dias)", data_publicacao_real=dp_ld[:10])
+
+        m_pub_txt = re.search(
+            r"publicad[oa]\s+em\s+(\d{1,2}\s+de\s+[a-zçáéíóúâêôãõ]+\s+de\s+\d{4}|\d{2}/\d{2}/\d{2,4})|"
+            r"publicado\s*:?\s*(h[aá]\s+(?:mais\s+de\s+)?(?:\d+|um|uma)\s+(?:dia|dias|semana|semanas|m[eê]s|meses|ano|anos))",
+            texto_curto[:4000],
+            re.IGNORECASE,
+        )
+        data_txt_detectada = None
+        if m_pub_txt:
+            raw_d = m_pub_txt.group(1) or m_pub_txt.group(2)
+            dt_d = parse_data_segura(raw_d)
+            if dt_d:
+                data_txt_detectada = dt_d.strftime("%Y-%m-%d")
+                if not data_dentro_da_janela(data_txt_detectada, max_dias):
+                    return LiveCheckResult(url, "ANTIGA", f"Publicado em {raw_d} (> {max_dias} dias)", data_publicacao_real=data_txt_detectada)
+
+        # 2b. Idioma estrangeiro / espanhol / inglês predominante na página real
+        from core.contract_classifier import RE_IDIOMA_PROIBIDO, vaga_em_ingles
+        if RE_IDIOMA_PROIBIDO.search(texto_curto[:3500]):
+            return LiveCheckResult(url, "IDIOMA", "Página real exige espanhol/idioma estrangeiro obrigatório")
+        if vaga_em_ingles("", texto_curto[:2500]):
+            return LiveCheckResult(url, "IDIOMA", "Página real escrita predominantemente em inglês")
 
         # 3. Modalidade Híbrida/Presencial no conteúdo real (ignora portais 100% freelancer)
         is_freela = any(f in u_low for f in ["99freelas.com.br", "workana.com"])
@@ -393,7 +465,7 @@ def verificar_url_ao_vivo(url: str, max_dias: int = MAX_DIAS_VAGA, timeout: int 
 
         return LiveCheckResult(
             url, "ATIVA", "Link validado ao vivo",
-            data_publicacao_real=dp_ld[:10] if dp_ld else None,
+            data_publicacao_real=(dp_ld[:10] if dp_ld else data_txt_detectada),
         )
     except requests.exceptions.ConnectionError as e:
         err_s = str(e).lower()

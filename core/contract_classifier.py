@@ -76,11 +76,72 @@ RE_ENCERRADA_OU_PROIBIDA = re.compile(
     re.IGNORECASE,
 )
 
-# 4. Sinais de exterior (EUA/Europa/LATAM fora do Brasil) e empresas bloqueadas
+# 4. Sinais de exterior, empresas bloqueadas, domínios bloqueados (workable/portais americanos) e idiomas estrangeiros
 RE_EMPRESA_PROIBIDA = re.compile(
-    r"\b(bairesdev)\b|applicants\.bairesdev\.com",
+    r"\b(bairesdev)\b|applicants\.bairesdev\.com|"
+    r"workable\.com|ashbyhq\.com|myworkdayjobs\.com|bamboohr\.com|"
+    r"teamtailor\.com|proxify\.io|blacksmith\.agency|procimo\.com|"
+    r"playlist\.com|uberall\.com|careers\.epam\.com|kashio\.factorial\.com",
     re.IGNORECASE,
 )
+
+# Idiomas estrangeiros / exigência de Espanhol ou Inglês avançado/fluente/bilíngue
+RE_IDIOMA_PROIBIDO = re.compile(
+    r"("
+    r"\bespanhol\b|\bspanish\b|\bespa[nñ]ol\b|"
+    r"\bchin[eê]s\b|\bmandarim\b|\bfranc[eê]s\b|\balem[aã]o\b|\bitaliano\b|"
+    r"\bbil[ií]ngue\b|\bbilingual\b|\btril[ií]ngue\b|\btrilingual\b|"
+    r"\benglish\s+c[12]\b|\bingl[eê]s\s+c[12]\b|\bingl[eê]s\s+fluente\b|\bfluent\s+english\b|"
+    r"\benglish\s+required\b|\badvanced\s+english\b|\bingl[eê]s\s+avan[cç]ado\s+obrigat[oó]rio\b|"
+    r"\(english\b"
+    r")",
+    re.IGNORECASE,
+)
+
+RE_PALAVRAS_TITULO_EN = re.compile(
+    r"\b(senior|junior|mid-level|staff|lead|principal|engineer|developer|analyst|specialist|"
+    r"manager|consultant|architect|support|representative|associate|coordinator|administrator|"
+    r"remote\s+work|operations|network|cybersecurity|customer|client|production|application)\b",
+    re.IGNORECASE,
+)
+RE_PALAVRAS_TITULO_PT = re.compile(
+    r"\b(analista|suporte|desenvolvedor|desenvolvedora|engenheiro|engenheira|t[eé]cnico|t[eé]cnica|"
+    r"especialista|assistente|coordenador|coordenadora|gerente|sustenta[cç][aã]o|infraestrutura|"
+    r"sistemas|automa[cç][aã]o|rob[oô]|cria[cç][aã]o|desenvolvimento|integra[cç][aã]o|operador|"
+    r"consultor|consultora|arquiteto|arquiteta|administrador|administradora|pessoa|vaga|projeto|"
+    r"para|com|em|de|da|do|dos|das|no|na|pleno|s[eê]nior|j[uú]nior)\b",
+    re.IGNORECASE,
+)
+RE_STOPWORDS_EN = re.compile(
+    r"\b(the|and|with|for|you|your|will|our|are|this|that|from|have|work|team|experience|skills|role|about|requirements|responsibilities|we|looking|join)\b",
+    re.IGNORECASE,
+)
+RE_STOPWORDS_PT = re.compile(
+    r"\b(para|com|que|uma|dos|das|voc[eê]|atua[cç][aã]o|experi[eê]ncia|requisitos|vaga|trabalho|equipe|empresa|conhecimentos|como|sobre|nosso|nossa|ser[aá]|buscamos|oportunidade)\b",
+    re.IGNORECASE,
+)
+
+
+def vaga_em_ingles(titulo: str, descricao: str = "") -> bool:
+    """Retorna True se o título ou a descrição estiverem predominantemente em inglês (não PT-BR)."""
+    tit = (titulo or "").strip()
+    desc = (descricao or "")[:2500]
+
+    # 1. Título totalmente em inglês (2+ palavras inglesas de cargo e 0 palavras portuguesas)
+    en_tit = len(RE_PALAVRAS_TITULO_EN.findall(tit))
+    pt_tit = len(RE_PALAVRAS_TITULO_PT.findall(tit))
+    if en_tit >= 2 and pt_tit == 0:
+        return True
+
+    # 2. Descrição predominantemente em inglês
+    en_desc = len(RE_STOPWORDS_EN.findall(desc))
+    pt_desc = len(RE_STOPWORDS_PT.findall(desc))
+    if en_desc >= 6 and en_desc > pt_desc * 1.5:
+        return True
+    if en_tit >= 1 and pt_tit == 0 and en_desc >= 3 and pt_desc <= 1:
+        return True
+
+    return False
 
 RE_EXTERIOR = re.compile(
     r"\b("
@@ -258,10 +319,15 @@ def classificar_vaga(
         if not RE_TERMOS_AREA.search(titulo):
             return ClassificacaoVaga(False, "RUIDO_AREA", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
-    # 3. Nacionalidade (apenas Brasil, exceto quando o módulo opcional Internacional estiver habilitado)
+    # 3. Nacionalidade + Idioma PT-BR obrigatório (exceto quando o módulo opcional Internacional estiver habilitado)
     loc_check = f"{localizacao} {titulo} {url.replace('-', ' ')}"
-    if portal != "Internacional (EN)" and RE_EXTERIOR.search(loc_check) and not RE_BRASIL.search(f"{localizacao} {titulo}"):
-        return ClassificacaoVaga(False, "EXTERIOR", "Indefinido", "Não informado", "Sistemas / TI", 0)
+    if portal != "Internacional (EN)":
+        if RE_EXTERIOR.search(loc_check) and not RE_BRASIL.search(f"{localizacao} {titulo}"):
+            return ClassificacaoVaga(False, "EXTERIOR", "Indefinido", "Não informado", "Sistemas / TI", 0)
+        if RE_IDIOMA_PROIBIDO.search(f"{titulo} {descricao[:2500]}"):
+            return ClassificacaoVaga(False, "IDIOMA", "Indefinido", "Não informado", "Sistemas / TI", 0)
+        if vaga_em_ingles(titulo, descricao):
+            return ClassificacaoVaga(False, "IDIOMA", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
     # 4. Modalidade — APENAS 100% REMOTO (bloqueia Híbrido, Presencial e Não informado — checa também slug da URL!)
     modalidade = detectar_modalidade(badge_modalidade, f"{localizacao} {url_slug}", titulo, descricao, portal)

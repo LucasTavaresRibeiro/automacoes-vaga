@@ -494,7 +494,7 @@ class JobDatabase:
                 elif res.estado == "HIBRIDO_PRESENCIAL":
                     cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
                     stats["removidas_modalidade"] += 1
-                elif res.estado == "EXTERIOR":
+                elif res.estado in ("EXTERIOR", "IDIOMA"):
                     cursor.execute("DELETE FROM vagas WHERE ID_Vaga = ?", (url,))
                     stats["removidas_quebradas"] += 1
                 elif res.estado == "ANTIGA":

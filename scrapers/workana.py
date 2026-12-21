@@ -60,6 +60,13 @@ class WorkanaScraper(BaseScraper):
                         desc = BeautifulSoup(desc_html, "html.parser").get_text(" ", strip=True)
                         budget = item.get("budget") or ""
                         posted = item.get("postedDate") or ""
+                        pub_raw = item.get("publishedDate") or posted
+                        from core.live_validator import parse_data_segura
+                        dt_pub = parse_data_segura(pub_raw) or parse_data_segura(posted)
+                        data_pub_iso = dt_pub.strftime("%Y-%m-%d") if dt_pub else ""
+                        if data_pub_iso and not self.dentro_da_janela(data_pub_iso, janela_dias):
+                            continue
+
                         skills = [s.get("anchorText", "") for s in (item.get("skills") or []) if isinstance(s, dict)]
                         author = item.get("authorName") or "Cliente Workana"
                         link = f"https://www.workana.com/job/{slug}"
@@ -72,6 +79,7 @@ class WorkanaScraper(BaseScraper):
                             descricao=f"{titulo} | Freelancer | Orçamento: {budget} | {posted} | Skills: {', '.join(skills)} | {desc}",
                             badge_contrato="Freelancer",
                             badge_modalidade="Remoto",
+                            data_publicacao=data_pub_iso,
                         ))
                     except Exception:
                         continue
