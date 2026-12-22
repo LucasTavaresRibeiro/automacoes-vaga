@@ -19,7 +19,7 @@ class NerdinScraper(BaseScraper):
     metodo_coleta = "HTML Paginado"
     url_base = "https://www.nerdin.com.br"
 
-    def _parse_listagem(self, html: str, vistos: set) -> list:
+    def _parse_listagem(self, html: str, vistos: set, rota_home_office: bool = False) -> list:
         soup = BeautifulSoup(html, "html.parser")
         vagas = []
         links = soup.find_all("a", href=re.compile(r"vaga_emprego/vaga-.*\.php"))
@@ -63,12 +63,12 @@ class NerdinScraper(BaseScraper):
                     badge_contrato = "CLT"
 
                 badge_mod = ""
-                if re.search(r"home\s*office|remot[oa]", texto_card, re.IGNORECASE):
-                    badge_mod = "Remoto"
+                if re.search(r"presencial", texto_card, re.IGNORECASE):
+                    badge_mod = "Presencial"
                 elif re.search(r"h[ií]brid[oa]", texto_card, re.IGNORECASE):
                     badge_mod = "Híbrido"
-                elif re.search(r"presencial", texto_card, re.IGNORECASE):
-                    badge_mod = "Presencial"
+                elif rota_home_office or re.search(r"home\s*office|remot[oa]", texto_card, re.IGNORECASE):
+                    badge_mod = "Remoto"
 
                 # Extrai nome da empresa se houver
                 linhas = [l.strip() for l in texto_card.split("|") if l.strip() and len(l.strip()) > 2]
@@ -88,7 +88,7 @@ class NerdinScraper(BaseScraper):
                     id_vaga=url,
                     titulo=titulo,
                     empresa=empresa,
-                    localizacao=badge_mod or "Remoto - Brasil",
+                    localizacao=badge_mod or "Brasil",
                     descricao=texto_card,
                     badge_contrato=badge_contrato,
                     badge_modalidade=badge_mod,
@@ -101,11 +101,9 @@ class NerdinScraper(BaseScraper):
         vagas = []
         vistos = set()
 
-        # 1. Páginas dedicadas de Home Office e Infraestrutura de TI
+        # 1. Página dedicada de Home Office (evita puxar listagens presenciais/híbridas sem selo no card)
         rotas = [
             f"{self.url_base}/vagas-home-office.php",
-            f"{self.url_base}/vagas-infraestrutura-ti.php",
-            f"{self.url_base}/vagas-desenvolvedor-sistemas.php",
         ]
         for rota in rotas:
             for page in range(1, min(max_paginas, 4) + 1):
@@ -113,7 +111,7 @@ class NerdinScraper(BaseScraper):
                 resp = self.request_safe(url)
                 if not resp or resp.status_code != 200:
                     break
-                novas = self._parse_listagem(resp.text, vistos)
+                novas = self._parse_listagem(resp.text, vistos, rota_home_office=True)
                 if not novas:
                     break
                 vagas.extend(novas)

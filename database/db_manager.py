@@ -289,10 +289,15 @@ class JobDatabase:
         if not cls.aprovada:
             return cls.motivo_rejeicao or "RUIDO_AREA", None
 
-        # 2b. Se a URL de destino for Gupy ou InHire (mesmo via Remotar/Consultorias) e o regime não estiver
-        # confirmado, valida na API/página real antes de salvar (bloqueia Efetivo/CLT/Híbrido/404/>45d/Exterior!)
+        # 2b. Validação ao vivo na página de destino para portais agregadores / ATS que ocultam CLT,
+        # Híbrido/Presencial, link 404 (ex.: Tessa/Remotar), data >45d ou idioma estrangeiro
         tipo_final = cls.tipo_contrato
-        if ("gupy.io" in id_vaga.lower() or (".inhire.app/" in id_vaga.lower() and "/vagas/" in id_vaga.lower())) and tipo_final == "Indefinido":
+        u_low = id_vaga.lower()
+        precisa_validar_live = (
+            portal in ("Remotar", "Nerdin", "Sólides", "GeekHunter", "Catho", "Guia de TI", "ATS Públicos")
+            or any(dom in u_low for dom in ("gupy.io", ".inhire.app/", "solides.com.br", "recrut.ai", "recrutei.com.br", "nerdin.com.br"))
+        )
+        if precisa_validar_live:
             live = verificar_url_ao_vivo(id_vaga, max_dias=MAX_DIAS_VAGA, timeout=10)
             if live.estado == "CLT_EFETIVO":
                 return "CLT_PURO", None
@@ -300,11 +305,13 @@ class JobDatabase:
                 return "MODALIDADE", None
             if live.estado == "EXTERIOR":
                 return "EXTERIOR", None
+            if live.estado == "IDIOMA":
+                return "IDIOMA", None
             if live.estado == "ANTIGA":
                 return "ANTIGA", None
             if live.estado == "QUEBRADA_OU_ENCERRADA":
                 return "ENCERRADA", None
-            if live.tipo_contrato_real:
+            if live.tipo_contrato_real and tipo_final == "Indefinido":
                 tipo_final = live.tipo_contrato_real
             if live.data_publicacao_real and not data_pub:
                 data_pub = live.data_publicacao_real

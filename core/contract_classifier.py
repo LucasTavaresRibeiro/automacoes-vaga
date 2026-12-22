@@ -69,7 +69,7 @@ RE_TITULO_RUIDO = re.compile(
     r"field\s+service|"
     r"engenheiro\s+devops|devops\s+s[eê]nior|devops\s+engineer|sre\s*/\s*devops|devops\s*/\s*sre|"
     r"engenheiro\s+de\s+infraestrutura\s+cloud|cloud\s+architect|arquiteto\s+cloud|"
-    r"streaming|iptv|dropshipping|loja\s+virtual|casas?\s+de\s+apostas|gta|mta|onu\s+gpon|carteira\s+digital|"
+    r"streaming|iptv|dropshipping|loja\s+virtual|e-?commerce|casas?\s+de\s+apostas|gta|mta|onu\s+gpon|carteira\s+digital|folha\s+digital|"
     r"professor(?:a)?|docente|instrutor(?:a)?\s+de\s+ensino|"
     r"revit|bim|sistemas\s+eletr[oô]nicos|projetista\s+el[eé]trico|"
     r"telemetria|qualidade\s+de\s+software|qa\s+manual|testador|"
@@ -112,7 +112,8 @@ RE_ENCERRADA_OU_PROIBIDA = re.compile(
 
 # 4. Sinais de exterior, empresas bloqueadas, domínios bloqueados (workable/portais americanos) e idiomas estrangeiros
 RE_EMPRESA_PROIBIDA = re.compile(
-    r"\b(bairesdev)\b|applicants\.bairesdev\.com|"
+    r"\b(bairesdev|jobbol|jobgether)\b|applicants\.bairesdev\.com|"
+    r"jobbol\.com|jobgether\.com|"
     r"workable\.com|ashbyhq\.com|myworkdayjobs\.com|bamboohr\.com|"
     r"teamtailor\.com|proxify\.io|blacksmith\.agency|procimo\.com|"
     r"playlist\.com|uberall\.com|careers\.epam\.com|kashio\.factorial\.com",
