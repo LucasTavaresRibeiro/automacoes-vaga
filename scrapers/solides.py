@@ -23,8 +23,9 @@ class SolidesScraper(BaseScraper):
         vistos = set()
 
         termos_solides = [
-            "Suporte", "Sustentação", "Infraestrutura", "RPA", "UiPath",
-            "Help Desk", "Service Desk", "Sistemas", "Cloud", "NOC", "SysAdmin", "TI"
+            "RPA", "UiPath", "Power Automate", "Automação Python",
+            "Sustentação", "SRE", "Suporte", "Service Desk", "Help Desk",
+            "NOC", "Windows Server",
         ]
 
         for termo in termos_solides:

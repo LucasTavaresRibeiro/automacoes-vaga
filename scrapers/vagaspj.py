@@ -45,8 +45,9 @@ class VagasPJScraper(BaseScraper):
         }
 
         termos_vpj = [
-            "RPA", "UiPath", "Sustentação", "Suporte", "Help Desk",
-            "Service Desk", "Infraestrutura", "SysAdmin", "NOC", "Cloud", "Analista de Sistemas"
+            "RPA", "UiPath", "Power Automate", "Automação Python",
+            "Sustentação", "SRE", "Suporte", "Service Desk", "Help Desk",
+            "NOC", "Windows Server",
         ]
 
         for termo in termos_vpj:

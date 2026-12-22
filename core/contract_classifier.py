@@ -24,27 +24,30 @@ class ClassificacaoVaga:
 # REGEXES COMPILADOS (COM LIMITES DE PALAVRA)
 # ==========================================
 
-# 1. Relevância técnica (obrigatório ter aderência no título, ou título+desc em portais freelancer)
+# 1. Relevância técnica (alinhada aos CVs A = RPA/UiPath e B = Sustentação N2/N3 SRE)
 RE_TERMOS_AREA = re.compile(
     r"\b("
     r"rpa|uipath|ui\s*path|reframework|orchestrator|hiperautoma[cç][aã]o|"
-    r"automa[cç][aã]o\s+de\s+processos|coe\s+rpa|power\s+automate|automation\s+anywhere|blue\s*prism|"
-    r"sustenta[cç][aã]o|ams|"
-    r"suporte|support|help\s*desk|helpdesk|service\s*desk|field\s*service|atendimento\s+t[eé]cnico|"
-    r"infraestrutura|infrastructure|sysadmin|sys\s*admin|administrador\s+de\s+sistemas|administrador\s+de\s+redes|"
-    r"noc|opera[cç][oõ]es\s+de\s+ti|suporte\s+cloud|windows\s+server|linux|active\s+directory|"
-    r"analista\s+de\s+ti|t[eé]cnico\s+de\s+ti|t[eé]cnico\s+em\s+ti|analista\s+de\s+sistemas?|"
-    r"sistemas?|systems?|cloud|devops|sre|redes|network|low[\s-]*code|n8n|make\.com|zapier|bot|scraping"
+    r"automa[cç][aã]o\s+de\s+processos|coe\s+rpa|power\s+automate|power\s+apps|powerapps|"
+    r"python\s+automa[cç][aã]o|automa[cç][aã]o\s+python|rob[oô]\s+rpa|rpa\s+bot|"
+    r"sustenta[cç][aã]o|ams|sre|site\s+reliability|"
+    r"suporte\s+a\s+aplica[cç][oõ]es|suporte\s+n[123]|sustenta[cç][aã]o\s+n[123]|"
+    r"suporte\s+t[eé]cnico|suporte\s+(?:de\s+)?ti|t[eé]cnico\s+de\s+suporte|"
+    r"analista\s+de\s+suporte|especialista\s+(?:em|de)\s+suporte|l[ií]der\s+de\s+suporte|"
+    r"service\s*desk|help\s*desk|helpdesk|"
+    r"opera[cç][oõ]es\s+de\s+ti|noc|windows\s+server|monitoramento\s+[^\n]{0,30}(?:zabbix|grafana)|"
+    r"low[\s-]*code|n8n|scraping"
     r")\b",
     re.IGNORECASE,
 )
 
-# 2. Blacklist de falsos positivos / fora de área no TÍTULO
+# 2. Blacklist de falsos positivos / fora de área / stacks fora dos CVs A e B no TÍTULO
 RE_TITULO_RUIDO = re.compile(
     r"\b("
     r"est[aá]gio|estagi[aá]ri[oa]|jovem\s+aprendiz|aprendiz|"
     r"vendedor(?:a)?|vendas|comercial|executivo\s+de\s+vendas|inside\s+sales|sdr|bdr|"
     r"suporte\s+comercial|suporte\s+a\s+vendas|suporte\s+administrativo|suporte\s+de\s+vendas|"
+    r"suporte\s+ao\s+cliente|suporte\s+a\s+clientes?|"
     r"telemarketing|call\s*center|operador\s+de\s+telemarketing|atendente\s+de\s+loja|caixa|"
     r"motorista|entregador|recepcionista|porteiro|zelador|limpeza|cozinheir[oa]|gar[cç]om|"
     r"rh|recursos\s+humanos|business\s+partner|departamento\s+pessoal|folha\s+de\s+pagamento|recrutador|"
@@ -55,12 +58,43 @@ RE_TITULO_RUIDO = re.compile(
     r"assistente\s+pessoal|gerente\s+de\s+relacionamento|assessor\s+de\s+neg[oó]cios|gerente\s+industrial|auditoria|"
     r"mec[aâ]nic[oa]|eletromec[aâ]nic[oa]|enfermagem|enfermeir[oa]|m[eé]dic[oa]|paciente|hospital|odontolog|veterin[aá]ri|"
     r"engenharia\s+civil|estrutural|cypecad|arquiteto\s+urbanista|predial|pecu[aá]ria|agr[oô]nomo|"
-    r"consultor\s+sap|sap|abap|"
+    r"consultor\s+sap|sap\s+(?:mm|sd|fi|co|pp|basis|abap|hana|s/?4|bw|qm|pm|hr|hcm)|abap|"
+    r"(?:suporte|analista)\s+sap(?!.*(?:uipath|ui\s*path|rpa))|"
+    r"salesforce|servicenow|protheus|advpl|fluig|"
+    r"full\s*stack|front[\s-]*end|back[\s-]*end|mobile|ios|android|flutter|react\s+native|angular|vue\.?js|node\.?js|php|ruby|golang|rust|"
+    r"scrum\s+master|product\s+owner|agile\s+coach|gerente\s+de\s+amo|"
+    r"machine\s+learning|mlops|deep\s+learning|"
+    r"cybersecurity|seguran[cç]a\s+da\s+informa[cç][aã]o|devsecops|revis[aã]o\s+(?:independente\s+)?de\s+seguran[cç]a|"
+    r"pentest|\bsoc\b|f5\s+big[\s-]*ip|fortinet|mikrotik|pfsense|"
+    r"field\s+service|"
+    r"engenheiro\s+devops|devops\s+s[eê]nior|devops\s+engineer|sre\s*/\s*devops|devops\s*/\s*sre|"
+    r"engenheiro\s+de\s+infraestrutura\s+cloud|cloud\s+architect|arquiteto\s+cloud|"
+    r"streaming|iptv|dropshipping|loja\s+virtual|casas?\s+de\s+apostas|gta|mta|onu\s+gpon|carteira\s+digital|"
     r"professor(?:a)?|docente|instrutor(?:a)?\s+de\s+ensino|"
     r"revit|bim|sistemas\s+eletr[oô]nicos|projetista\s+el[eé]trico|"
     r"telemetria|qualidade\s+de\s+software|qa\s+manual|testador|"
     r"analista\s+de\s+dados|cientista\s+de\s+dados|engenheiro\s+de\s+dados|data\s+scientist|data\s+engineer|data\s+analyst|bi\b|power\s+bi"
     r")\b",
+    re.IGNORECASE,
+)
+
+# 2c. Skills reais comprovadas nos CVs A e B (usadas no score de aderência)
+RE_SKILLS_CV_A = re.compile(
+    r"\b(uipath|ui\s*path|reframework|orchestrator|power\s+automate|power\s+apps|powerapps|"
+    r"python|selenium|pandas|computer\s+vision|fortra|delphi|rest|json|queues|filas|sdd|vb\.?net)\b",
+    re.IGNORECASE,
+)
+RE_SKILLS_CV_B = re.compile(
+    r"\b(oracle|sql\s*server|pl/?sql|t-?sql|\bsql\b|flashback|jboss|tomcat|gmud|\brca\b|causa\s+raiz|"
+    r"runbook|itil|grafana|zabbix|jira|kanban|glpi|mantis|rabbitmq|powershell|docker|linux|"
+    r"windows\s+server|active\s+directory|microsoft\s+365|looker)\b",
+    re.IGNORECASE,
+)
+# Requisitos pesados fora do perfil (penalizam score para evitar falsos positivos)
+RE_GAPS_CRITICOS = re.compile(
+    r"\b(kubernetes|\bk8s\b|\beks\b|\baks\b|ansible|jenkins|datadog|splunk|"
+    r"spring\s+boot|entity\s+framework|asp\.?net|salesforce|servicenow|"
+    r"f5\s+big[\s-]*ip|fortinet|mikrotik|pfsense|cisco\s+ccna)\b",
     re.IGNORECASE,
 )
 
@@ -217,22 +251,28 @@ RE_PRESENCIAL = re.compile(
 def detectar_categoria(titulo: str, descricao: str = "") -> str:
     t = remover_acentos(titulo or "").lower()
     d = remover_acentos(descricao or "").lower()
-    if re.search(r"\b(rpa|uipath|ui\s*path|reframework|orchestrator|hiperautomacao|automacao\s+de\s+processos|power\s+automate|blue\s*prism|automation\s+anywhere|n8n|low[\s-]*code)\b", t):
+    if re.search(
+        r"\b(rpa|uipath|ui\s*path|reframework|orchestrator|hiperautomacao|"
+        r"automacao\s+de\s+processos|automacao\s+python|python\s+automacao|"
+        r"power\s+automate|power\s*apps|blue\s*prism|automation\s+anywhere|"
+        r"n8n|low[\s-]*code|scraping|robo\s+rpa)\b",
+        t,
+    ):
         return "RPA / UiPath"
-    if re.search(r"\b(sustentacao|ams)\b", t):
+    if re.search(r"\b(sustentacao|ams|sre|site\s+reliability)\b", t):
         return "Sustentação"
     if re.search(r"\b(suporte|support|help\s*desk|helpdesk|service\s*desk|field\s*service|atendimento\s+tecnico)\b", t):
         return "Suporte / HelpDesk"
-    if re.search(r"\b(infraestrutura|infrastructure|sysadmin|sys\s*admin|noc|redes|network|cloud|devops|sre|windows\s+server|linux|operacoes\s+de\s+ti|administrador\s+de\s+sistemas|administrador\s+de\s+redes)\b", t):
+    if re.search(r"\b(infraestrutura|infrastructure|sysadmin|sys\s*admin|noc|redes|network|cloud|devops|windows\s+server|linux|operacoes\s+de\s+ti|monitoramento|administrador\s+de\s+sistemas|administrador\s+de\s+redes)\b", t):
         return "Infraestrutura / Redes"
     # Fallback olhando descrição
-    if re.search(r"\b(uipath|rpa|reframework|orchestrator)\b", d):
+    if re.search(r"\b(uipath|rpa|reframework|orchestrator|power\s+automate|power\s*apps|scraping)\b", d):
         return "RPA / UiPath"
-    if re.search(r"\b(sustentacao)\b", d):
+    if re.search(r"\b(sustentacao|sre|site\s+reliability)\b", d):
         return "Sustentação"
     if re.search(r"\b(help\s*desk|service\s*desk|suporte\s+n[123])\b", d):
         return "Suporte / HelpDesk"
-    if re.search(r"\b(infraestrutura|windows\s+server|active\s+directory|noc|redes)\b", d):
+    if re.search(r"\b(infraestrutura|windows\s+server|active\s+directory|noc|redes|zabbix|grafana)\b", d):
         return "Infraestrutura / Redes"
     return "Sistemas / TI"
 
@@ -302,15 +342,21 @@ def classificar_vaga(
     ):
         return ClassificacaoVaga(False, "ENCERRADA", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
-    # 2. Anti-ruído no título
+    # 2. Anti-ruído no título (inclui bloqueio de RPA concorrente exclusivo sem UiPath/Python)
     if RE_TITULO_RUIDO.search(titulo):
+        return ClassificacaoVaga(False, "RUIDO_AREA", "Indefinido", "Não informado", "Sistemas / TI", 0)
+    if re.search(r"\b(blue\s*prism|automation\s+anywhere)\b", titulo, re.IGNORECASE) and not re.search(
+        r"\b(uipath|ui\s*path|python)\b", f"{titulo} {descricao[:800]}", re.IGNORECASE
+    ):
         return ClassificacaoVaga(False, "RUIDO_AREA", "Indefinido", "Não informado", "Sistemas / TI", 0)
 
     # 2b. Relevância técnica
     if portal in PORTAIS_FREELANCER:
-        # Em plataformas de projetos (99Freelas/Workana), título pode ser "Criar robô para planilha"
+        # Em plataformas de projetos (99Freelas/Workana), exige aderência real a RPA, Python, Low-Code, SQL ou Suporte/Sustentação
         if not RE_TERMOS_AREA.search(f"{titulo} {descricao[:800]}") and not re.search(
-            r"\b(rob[oô]|automa[cç][aã]o|python|script|planilha|excel|erp|api|servidor|suporte)\b",
+            r"\b(rob[oô]\s+(?:de\s+automa[cç][aã]o|rpa|em\s+python|para\s+coleta|para\s+planilha)|"
+            r"automa[cç][aã]o\s+(?:de\s+processos|em\s+python|python|rpa|de\s+planilhas?|excel|web)|"
+            r"python|selenium|pandas|uipath|power\s+automate|power\s*apps|sql\s+oracle|pl/?sql|t-?sql|zabbix|grafana)\b",
             f"{titulo} {descricao[:600]}",
             re.IGNORECASE,
         ):
@@ -374,36 +420,56 @@ def classificar_vaga(
         else:
             return ClassificacaoVaga(False, "CLT_PURO", "CLT Provável (Portal Geral)", modalidade, "Sistemas / TI", 0)
 
-    # 6. Categoria e Score de Aderência (0..100)
+    # 6. Categoria e Score de Aderência (0..100) — calibrado para CVs A (RPA) e B (Sustentação/SRE)
     categoria = detectar_categoria(titulo, descricao)
 
     base_regime = {
-        "PJ": 50,
-        "Cooperado": 48,
-        "Freelancer / Autônomo": 45,
-        "Temporário": 42,
-        "CLT ou PJ": 30,
-        "Indefinido": 15,
-    }.get(tipo_contrato, 15)
+        "PJ": 38,
+        "Cooperado": 36,
+        "Freelancer / Autônomo": 34,
+        "Temporário": 32,
+        "CLT ou PJ": 24,
+        "Indefinido": 12,
+    }.get(tipo_contrato, 12)
 
     bonus_area = {
-        "RPA / UiPath": 40,
-        "Sustentação": 38,
-        "Suporte / HelpDesk": 35,
-        "Infraestrutura / Redes": 32,
-        "Sistemas / TI": 22,
-    }.get(categoria, 20)
+        "RPA / UiPath": 32,
+        "Sustentação": 30,
+        "Suporte / HelpDesk": 18,
+        "Infraestrutura / Redes": 14,
+        "Sistemas / TI": 10,
+    }.get(categoria, 10)
 
-    # Bônus extras para keywords de altíssima aderência
-    bonus_extra = 0
-    if re.search(r"\b(uipath|reframework|orchestrator|sustenta[cç][aã]o\s+rpa)\b", f"{titulo} {descricao[:1000]}", re.IGNORECASE):
-        bonus_extra += 8
+    texto_eval = f"{titulo} {descricao[:3000]}"
+    hits_a = {m.group(0).lower() for m in RE_SKILLS_CV_A.finditer(texto_eval)}
+    hits_b = {m.group(0).lower() for m in RE_SKILLS_CV_B.finditer(texto_eval)}
+    if re.search(r"\b(rpa|uipath|ui\s*path)\b", texto_eval, re.IGNORECASE) and re.search(r"\bsap\b", texto_eval, re.IGNORECASE):
+        hits_a.add("sap")
+    total_hits = len(hits_a | hits_b)
+
+    # Bônus por aderência real às skills comprovadas nos CVs A e B (até +24 pts)
+    bonus_extra = min(24, total_hits * 4)
+
+    # Bônus adicional se citar o núcleo mais forte (UiPath/REFramework ou Sustentação Oracle/SQL)
+    if re.search(r"\b(uipath|reframework|orchestrator|sustenta[cç][aã]o\s+rpa)\b", texto_eval, re.IGNORECASE):
+        bonus_extra += 6
     if modalidade == "Remoto":
-        bonus_extra += 10
-    elif modalidade == "Não informado":
-        bonus_extra += 2
+        bonus_extra += 6
 
-    score = min(100, base_regime + bonus_area + bonus_extra)
+    # Ajuste de senioridade (foco Pleno/Sênior/Líder; aceita Service Desk N1/N2; evita falso match de 'PL/SQL')
+    if re.search(r"\b(s[eê]nior|pleno|especialista|l[ií]der|sr\.?|pl\.?(?!/sql))\b", titulo, re.IGNORECASE):
+        bonus_extra += 4
+    elif re.search(r"\b(j[uú]nior|jr\.?)\b", titulo, re.IGNORECASE) and not re.search(
+        r"\b(service\s*desk|help\s*desk|suporte)\b", titulo, re.IGNORECASE
+    ):
+        bonus_extra -= 10
+
+    # Penalidade por requisitos pesados ausentes dos CVs (evita falsos positivos no topo)
+    gaps = {m.group(0).lower() for m in RE_GAPS_CRITICOS.finditer(texto_eval)}
+    if gaps:
+        bonus_extra -= min(30, len(gaps) * 8)
+
+    score = max(0, min(100, base_regime + bonus_area + bonus_extra))
 
     return ClassificacaoVaga(
         aprovada=True,

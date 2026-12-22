@@ -47,13 +47,14 @@ class LinkedInScraper(BaseScraper):
         termos_li = [
             "RPA PJ",
             "UiPath PJ",
+            "Power Automate PJ",
+            "Automação Python PJ",
             "Analista de Sustentação PJ",
+            "Sustentação N2 PJ",
+            "SRE PJ",
             "Analista de Suporte PJ",
-            "Suporte Técnico PJ",
-            "Help Desk PJ",
             "Service Desk PJ",
-            "Analista de Infraestrutura PJ",
-            "SysAdmin PJ",
+            "Help Desk PJ",
             "NOC PJ",
         ]
 

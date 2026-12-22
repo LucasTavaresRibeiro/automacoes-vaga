@@ -106,8 +106,9 @@ class APInfoScraper(BaseScraper):
 
         # 2. Buscas direcionadas por termos-chave estratégicos
         termos_apinfo = [
-            "RPA", "UiPath", "Sustentação", "Suporte", "Help Desk",
-            "Service Desk", "Infraestrutura", "SysAdmin", "NOC", "Cloud", "Windows Server"
+            "RPA", "UiPath", "Power Automate", "Automação Python",
+            "Sustentação", "SRE", "Suporte", "Service Desk", "Help Desk",
+            "NOC", "Windows Server",
         ]
         for termo in termos_apinfo:
             resp = self.request_safe(

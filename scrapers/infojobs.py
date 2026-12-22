@@ -25,9 +25,9 @@ class InfoJobsScraper(BaseScraper):
         bloqueado = False
 
         termos_ij = [
-            "Analista de Suporte PJ", "Suporte TI PJ", "Analista de Sustentação",
-            "Analista de Infraestrutura PJ", "RPA", "UiPath", "Help Desk PJ",
-            "Service Desk", "Analista de Sistemas PJ", "SysAdmin", "NOC"
+            "RPA", "UiPath", "Power Automate", "Analista de Sustentação",
+            "SRE PJ", "Analista de Suporte PJ", "Suporte TI PJ",
+            "Service Desk", "Help Desk PJ", "NOC",
         ]
 
         for termo in termos_ij:

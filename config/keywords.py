@@ -1,6 +1,7 @@
 """
 Matriz centralizada de palavras-chave, categorias técnicas e parâmetros de coleta
-do Job Hunter AI.
+do Job Hunter AI — alinhada às Versões A (RPA/UiPath) e B (Sustentação N2/N3 SRE)
+do currículo de Lucas Ribeiro.
 """
 
 from typing import Dict, List
@@ -11,15 +12,18 @@ MAX_PAGINAS_PADRAO: int = 5
 TIMEOUT_HTTP_PADRAO: int = 18
 INCLUIR_VAGAS_INGLES_PADRAO: bool = False  # Remotos internacionais/EN desligados por padrão
 
-# Matriz completa de palavras-chave por grupo/categoria
+# Matriz completa de palavras-chave por grupo/categoria (alinhada aos CVs A e B)
 KEYWORDS_POR_CATEGORIA: Dict[str, List[str]] = {
     "RPA / UiPath": [
         "RPA",
         "UiPath",
         "Desenvolvedor RPA",
+        "Desenvolvedor UiPath",
         "Analista RPA",
         "Sustentação RPA",
         "Automação de Processos",
+        "Power Automate",
+        "Automação Python",
         "CoE RPA",
         "Hiperautomação",
         "REFramework",
@@ -27,79 +31,75 @@ KEYWORDS_POR_CATEGORIA: Dict[str, List[str]] = {
     ],
     "Sustentação": [
         "Analista de Sustentação",
+        "Analista de Sustentação Sênior",
         "Sustentação N2",
         "Sustentação N3",
         "Sustentação de Sistemas",
+        "Sustentação de Aplicações",
         "Suporte a Aplicações",
+        "SRE",
     ],
     "Suporte / HelpDesk": [
-        "Suporte Técnico",
-        "Suporte TI",
-        "Analista de Suporte",
+        "Service Desk N1",
+        "Service Desk N2",
+        "Service Desk",
+        "Help Desk",
         "Suporte N1",
         "Suporte N2",
         "Suporte N3",
-        "Help Desk",
-        "HelpDesk",
-        "Service Desk",
-        "Field Service",
-        "Atendimento Técnico",
+        "Analista de Suporte N2",
+        "Analista de Suporte N3",
+        "Líder de Suporte",
+        "Analista de Suporte",
     ],
     "Infraestrutura / Redes": [
-        "Analista de Infraestrutura",
-        "Infraestrutura de TI",
-        "SysAdmin",
-        "Administrador de Sistemas",
-        "Administrador de Redes",
-        "NOC",
         "Operações de TI",
-        "Suporte Cloud",
+        "NOC",
+        "Monitoramento Zabbix Grafana",
         "Windows Server",
-        "Analista de TI",
     ],
 }
 
-# Lista plana com todas as palavras-chave configuradas (31 termos)
+# Lista plana com todas as palavras-chave configuradas
 TODAS_KEYWORDS: List[str] = [
     kw for grupo in KEYWORDS_POR_CATEGORIA.values() for kw in grupo
 ]
 
 # Queries estratégicas de alto retorno para portais baseados em busca por termo
-# (evita redundância excessiva mantendo cobertura total dos 4 grupos)
+# Foco principal: Trilha A (RPA/UiPath/Python) + Trilha B (Sustentação N2/N3/SRE)
 QUERIES_PRINCIPAIS: List[str] = [
-    # RPA & Automação
+    # Trilha A — RPA & Automação (CV Versão A)
     "RPA",
     "UiPath",
     "Desenvolvedor RPA",
+    "Sustentação RPA",
     "Automação de Processos",
-    # Sustentação
+    "Power Automate",
+    "Automação Python",
+    # Trilha B — Sustentação N2/N3 & SRE (CV Versão B)
     "Analista de Sustentação",
     "Sustentação de Sistemas",
+    "Sustentação N2",
+    "Sustentação N3",
     "Suporte a Aplicações",
-    # Suporte & HelpDesk
-    "Analista de Suporte",
-    "Suporte Técnico",
-    "Suporte TI",
-    "Help Desk",
+    "SRE",
+    # Trilha complementar — Service Desk / Suporte N1/N2/N3 & Operações
     "Service Desk",
-    # Infraestrutura & Operações
-    "Analista de Infraestrutura",
-    "Infraestrutura de TI",
-    "SysAdmin",
-    "NOC",
-    "Suporte Cloud",
-    "Analista de TI",
+    "Analista de Suporte",
+    "Suporte N2",
+    "Operações de TI",
 ]
 
 # Queries enxutas para plataformas freelancer (99Freelas / Workana)
+# Alinhadas ao que gera maior conversão e margem no perfil (RPA, Python, Low-Code, SQL)
 QUERIES_FREELANCER: List[str] = [
     "RPA",
     "UiPath",
-    "Automação",
-    "Python automação",
-    "Suporte TI",
-    "Infraestrutura",
-    "Windows Server",
+    "Automação Python",
+    "Web Scraping",
+    "Power Automate",
+    "Power Apps",
+    "SQL Oracle",
 ]
 
 # Portais de nicho Tech / PJ / Freela onde vagas sem menção explícita a CLT

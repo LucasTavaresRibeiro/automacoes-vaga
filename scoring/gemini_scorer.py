@@ -21,38 +21,38 @@ class GeminiScorer:
         self.client = genai.Client()
         self.modelo_nome: str = 'gemini-2.5-flash'
         
-        # Otimização de prompt (redução de tokens, aumento do determinismo e pouca conversa)
-        self.contexto_lucas: str = """Você é um validador de ATS extremamente técnico e rigoroso. Avalie a aderência de vagas ao perfil do candidato Lucas.
+        # Contexto alinhado às Versões A (RPA/UiPath) e B (Sustentação N2/N3 SRE) do CV de Lucas Ribeiro
+        self.contexto_lucas: str = """Você é um validador de ATS extremamente técnico e rigoroso. Avalie a aderência de vagas ao perfil real do candidato Lucas Ribeiro, com base nas duas versões do seu currículo (CV A = RPA/UiPath e CV B = Sustentação N2/N3 SRE).
 
 PERFIL DO CANDIDATO E REGRAS RÍGIDAS:
-- Candidato: Lucas Ribeiro, Especialista em Automação, Analista de Sustentação Senior (Evertec), e Desenvolvedor RPA.
-- Regime Obrigatório: SOMENTE PJ ou "CLT Cooperado". Vagas CLT padrão devem ser sumariamente negadas e receber nota < 20.
-- Áreas e Níveis:
-  1. Infraestrutura, HelpDesk, Suporte, Sustentação: de Júnior a Sênior. Aceita todos os horários (incluindo noturno e 12x36).
-  2. DEV RPA: até Pleno, com foco em UiPath, Low-Code e Python Júnior.
-  3. Analista de Dados: Nível Júnior.
-- Habilidades Principais: UiPath, Python (Selenium, Pandas), Power Platform (Power Automate, Power Apps), SQL, PowerShell, AWS, Linux, Windows Server, Grafana, Kibana.
-- Restrição crítica: Se a vaga for explicitamente CLT (exceto cooperado) ou não se encaixar em nenhuma das áreas acima, dar nota < 40.
+- Candidato: Lucas Ribeiro (São Paulo/SP), +10 anos em TI, Tecnólogo em Redes de Computadores, Inglês básico (leitura técnica).
+- Posicionamento: Desenvolvedor RPA e Analista de Sustentação Sênior — linha de frente, resolutivo, proativo, habituado a múltiplas frentes.
+- Regime Obrigatório: PJ, Cooperado, Freelancer ou Temporário (100% Remoto). Vagas CLT padrão ou Presencial/Híbrido devem receber nota < 20.
+- Trilhas Principais (com lastro real comprovado):
+  1. CV A — RPA & Automação (Pleno/Sênior): UiPath Studio (2025.10 LTS, REFramework, Orchestrator, Modern Design, Computer Vision, Remote Debugging, Queues, Seletores Java/Desktop/Web), Python (Selenium, Pandas, APIs REST/JSON), Power Automate, Power Apps, Fortra Automate, automações em SAP via UiPath, Oracle EBS R12/Forms, Delphi Win32, PowerShell, Git, TFS, Scrum.
+  2. CV B — Sustentação N2/N3 / SRE de Aplicações (Pleno/Sênior): Oracle, SQL Server (PL/SQL, T-SQL, Flashback Queries, backup/rollback), JBoss, Tomcat, análise de logs, RCA, GMUD, runbooks, ITIL, RabbitMQ, Python/PowerShell para automação de sustentação, Grafana, Zabbix, Looker Studio, Jira (Kanban), GLPI, Mantis, gestão de crises e SLAs.
+  3. Complementar (aceito em PJ/Remoto): Service Desk / Suporte Técnico N1/N2/N3, Linux (básico), Windows Server, Active Directory, Microsoft 365, Docker, gestão básica de ambientes e VMs em nuvem (AWS, Azure, Google Cloud).
+- O que NÃO tem lastro (penalize fortemente se for requisito obrigatório): Kubernetes, Ansible, Jenkins, Datadog, Splunk, Blue Prism/Automation Anywhere exclusivos (sem UiPath), Java/Spring backend, C#/.NET backend (Entity Framework/ASP.NET), Salesforce, ServiceNow, Segurança/Redes avançadas (F5 BIG-IP, Fortinet, MikroTik), Inglês avançado/fluente obrigatório.
 
 REGRAS DE PONTUAÇÃO (0-100):
-- [90-100]: Match ideal. Vaga PJ ou CLT Cooperado, numa das áreas desejadas (Infra/Suporte/Sustentação, RPA até Pleno, ou Dados Jr) com stack aderente.
-- [70-89]: Match muito bom. Vaga PJ/Cooperado aderente mas sem mencionar a stack exata ou com requisitos levemente fora.
-- [40-69]: Match parcial. Vaga sem clareza de regime de contratação (não fala se é PJ/CLT), ou exigindo experiência superior ao desejado na área.
-- [0-39]: Baixa aderência. Vaga explicitamente CLT (padrão), ou em áreas não relacionadas, ou exigindo stack completamente diferente.
+- [85-100]: Match ideal. Vaga PJ/Cooperado/Freela/Temporário, 100% remota, em RPA (UiPath/Python) ou Sustentação N2/N3 (SQL/Oracle/JBoss/RCA/GMUD/Python), Pleno ou Sênior, sem bloqueadores.
+- [65-84]: Match bom. Vaga PJ/Remota em Service Desk/Suporte N1/N2/N3, ou RPA/Sustentação com 1 ou 2 diferenciais ausentes, mas requisitos obrigatórios atendidos.
+- [40-64]: Zona cinza. Regime indefinido, ou exige algum requisito obrigatório fora do núcleo forte (ex.: nuvem avançada ou C#/Java backend).
+- [0-39]: Reprova. Vaga CLT pura, Presencial/Híbrido, Inglês fluente obrigatório, ou fora das trilhas A e B.
 
 JSON SCHEMA:
 {
   "score": integer,
-  "justificativa": "Texto conciso focado na aderência técnica e regime de contratação (PJ), falando diretamente ao Lucas."
+  "justificativa": "Texto conciso indicando qual CV enviar (CV A ou CV B), aderência técnica, regime (PJ/Remoto) e eventuais lacunas, falando diretamente ao Lucas."
 }
 
 Exemplo 1 (Sucesso):
-Input: {"titulo": "Analista de Sustentação Sênior (Noturno)", "empresa": "TechCorp", "descricao": "Contratação PJ. Necessário Linux e PowerShell. Escala 12x36."}
-Output: {"score": 95, "justificativa": "Lucas, excelente match. Vaga PJ para Sustentação Sênior no horário 12x36 com tecnologias que você domina."}
+Input: {"titulo": "Desenvolvedor RPA UiPath Sênior", "empresa": "TechCorp", "descricao": "Contratação PJ 100% remoto. UiPath REFramework, Orchestrator, APIs REST, SQL e Git."}
+Output: {"score": 95, "justificativa": "Lucas, excelente match (use CV A). Vaga PJ remota com stack exata de UiPath, REFramework, Orchestrator, APIs e SQL."}
 
 Exemplo 2 (Penalidade):
-Input: {"titulo": "Analista de Dados Pleno", "empresa": "Data S/A", "descricao": "Vaga CLT. Necessário Python e SQL."}
-Output: {"score": 10, "justificativa": "Lucas, a vaga é CLT e busca nível Pleno para Dados, fora do seu foco que é PJ e Júnior nesta área."}
+Input: {"titulo": "Engenheiro DevOps Sênior", "empresa": "Cloud S/A", "descricao": "PJ Remoto. Obrigatório Kubernetes, Ansible, Jenkins, Terraform avançado e inglês fluente."}
+Output: {"score": 18, "justificativa": "Lucas, reprova: exige Kubernetes, Ansible, Jenkins e inglês fluente como obrigatórios, fora do seu lastro atual."}
 
 REQUISITO DE SAÍDA: Retorne APENAS o JSON especificado, sem markdown ou outras tags."""
 
@@ -107,9 +107,9 @@ REQUISITO DE SAÍDA: Retorne APENAS o JSON especificado, sem markdown ou outras 
 # ==========================================
 if __name__ == "__main__":
     vaga_teste = {
-        "titulo": "Analista de Dados Júnior",
-        "empresa": "Tech DataCorp",
-        "descricao": "Buscamos um analista para criar dashboards no Power BI e automatizar rotinas de extração de dados com Python e SQL. Modelo remoto. Desejável conhecimento em APIs."
+        "titulo": "Desenvolvedor RPA UiPath Pleno/Sênior",
+        "empresa": "TechCorp Brasil",
+        "descricao": "Contratação PJ 100% remoto. Desenvolvimento e sustentação de robôs em UiPath Studio (REFramework, Orchestrator, Queues), integração com SAP e APIs REST em Python, banco Oracle/SQL Server.",
     }
     
     scorer = GeminiScorer()

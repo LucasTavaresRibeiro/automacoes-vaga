@@ -29,10 +29,10 @@ class CathoScraper(BaseScraper):
         bloqueado = False
 
         termos_catho = [
-            "analista-de-suporte-pj", "suporte-tecnico-pj", "analista-de-sustentacao-pj",
-            "analista-de-infraestrutura-pj", "desenvolvedor-rpa-pj", "uipath-pj",
-            "help-desk-pj", "service-desk-pj", "analista-de-ti-pj",
-            "analista-de-suporte-temporario", "analista-de-sistemas-pj"
+            "desenvolvedor-rpa-pj", "uipath-pj", "power-automate-pj",
+            "analista-de-sustentacao-pj", "sre-pj", "analista-de-suporte-pj",
+            "suporte-tecnico-pj", "service-desk-pj", "help-desk-pj",
+            "analista-de-suporte-temporario",
         ]
 
         for slug in termos_catho:

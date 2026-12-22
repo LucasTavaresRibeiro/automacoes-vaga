@@ -25,11 +25,12 @@ class TramposScraper(BaseScraper):
         rotas = [
             f"{self.url_api}?ct[]=ti",
             f"{self.url_api}?tp[]=freelance",
-            f"{self.url_api}?tr=suporte",
-            f"{self.url_api}?tr=infraestrutura",
             f"{self.url_api}?tr=rpa",
+            f"{self.url_api}?tr=uipath",
             f"{self.url_api}?tr=sustentacao",
-            f"{self.url_api}?tr=sistemas",
+            f"{self.url_api}?tr=sre",
+            f"{self.url_api}?tr=suporte",
+            f"{self.url_api}?tr=service-desk",
         ]
 
         for base_url in rotas:

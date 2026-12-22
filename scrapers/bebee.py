@@ -24,14 +24,14 @@ class BeBeeScraper(BaseScraper):
         vistos = set()
 
         termos_bb = [
-            "Analista de Suporte PJ",
-            "Suporte TI PJ",
-            "Analista de Sustentação PJ",
-            "Analista de Infraestrutura PJ",
             "Desenvolvedor RPA PJ",
             "UiPath PJ",
-            "Help Desk PJ",
+            "Power Automate PJ",
+            "Analista de Sustentação PJ",
+            "SRE PJ",
+            "Analista de Suporte PJ",
             "Service Desk PJ",
+            "Help Desk PJ",
         ]
 
         for termo in termos_bb:

@@ -92,7 +92,11 @@ class RemotarScraper(BaseScraper):
             self.pausa_educada(0.2, 0.45)
 
         # 2. Buscas específicas na API Remotar por termos estratégicos
-        for termo in ["Suporte", "Sustentação", "Infraestrutura", "RPA", "UiPath", "Help Desk", "Service Desk", "NOC", "DevOps", "Cloud", "Sistemas", "SysAdmin"]:
+        for termo in [
+            "RPA", "UiPath", "Power Automate", "Automação Python",
+            "Sustentação", "SRE", "Suporte", "Service Desk", "Help Desk",
+            "NOC", "Windows Server",
+        ]:
             url = f"{self.url_api}?search={quote(termo)}&page=1"
             resp = self.request_safe(url)
             if not resp or resp.status_code != 200:

@@ -91,7 +91,10 @@ class ProgramaThorScraper(BaseScraper):
             self.pausa_educada(0.25, 0.55)
 
         # 2. Buscas por termos estratégicos
-        for termo in ["Suporte", "Sustentação", "Infraestrutura", "RPA", "UiPath", "DevOps", "Cloud", "Sistemas", "Help Desk", "NOC"]:
+        for termo in [
+            "RPA", "UiPath", "Power Automate", "Automação Python",
+            "Sustentação", "SRE", "Suporte", "Service Desk", "Help Desk", "NOC",
+        ]:
             url = f"{self.url_base}/jobs?search={quote(termo)}&contract_type=PJ"
             resp = self.request_safe(url)
             if not resp or resp.status_code != 200:

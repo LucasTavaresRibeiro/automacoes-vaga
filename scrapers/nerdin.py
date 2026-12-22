@@ -120,7 +120,10 @@ class NerdinScraper(BaseScraper):
                 self.pausa_educada(0.25, 0.6)
 
         # 2. Buscas por palavra-chave
-        for termo in ["Suporte", "Sustentacao", "RPA", "UiPath", "Infraestrutura", "Help Desk", "Service Desk", "NOC", "SysAdmin", "Cloud"]:
+        for termo in [
+            "RPA", "UiPath", "Power Automate", "Automacao Python",
+            "Sustentacao", "SRE", "Suporte", "Service Desk", "Help Desk", "NOC",
+        ]:
             url = f"{self.url_base}/vagas.php?CodigoCargo=0&CodigoCidade=0&PalavraChave={quote(termo)}"
             resp = self.request_safe(url)
             if not resp or resp.status_code != 200:
